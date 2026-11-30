@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Clock,
   Download,
-  LoaderCircle,
   Search,
 } from "lucide-react";
 import type { Transaction } from "@/domain/entities";
@@ -16,7 +15,16 @@ import { MONTHS, formatNaira } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { useAuth } from "../../../contexts/AuthContext";
-import { Banner, Button, Card, Chips, DataTable, Modal, Pill, Select } from "../../../design-system";
+import {
+  Banner,
+  Button,
+  Chips,
+  DataTable,
+  LoadingScreen,
+  Modal,
+  Pill,
+  Select,
+} from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { downloadCsv } from "../../../utils/csv";
 
@@ -191,16 +199,7 @@ export function AdminTransactionsPage() {
           </div>
         </div>
         {loading ? (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex min-h-48 items-center justify-center gap-2"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">
-              Loading transactions…
-            </p>
-          </Card>
+          <LoadingScreen label="Loading transactions…" />
         ) : (
           <DataTable<Transaction>
             rows={list}
@@ -218,14 +217,13 @@ export function AdminTransactionsPage() {
             ]}
           />
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-mute">
-            {loading
-              ? "Loading transactions…"
-              : meta.total === 0
+        {!loading && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] font-semibold text-mute">
+              {meta.total === 0
                 ? "No transactions match these filters"
                 : `Showing ${firstRow}–${lastRow} of ${meta.total} transactions`}
-          </p>
+            </p>
           {meta.last_page > 1 && (
             <div className="flex items-center gap-2">
               <Button
@@ -263,7 +261,8 @@ export function AdminTransactionsPage() {
               </Button>
             </div>
           )}
-        </div>
+          </div>
+        )}
         <Banner tone="neutral">
           Status comes from server-side verification with Paystack. Each payment must be at least the platform minimum (₦10,000); online payments carry a ₦100 platform charge.
         </Banner>

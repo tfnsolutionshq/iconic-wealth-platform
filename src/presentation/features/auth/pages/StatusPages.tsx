@@ -1,6 +1,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { Check, Clock, Lock, MessageCircle, X } from "lucide-react";
 import type { Registration } from "@/domain/entities";
+import { formatReferrer } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import {
   Banner,
@@ -14,14 +15,17 @@ import {
 import { env } from "@/app/config/env";
 import { paths } from "../../../routes/paths";
 
-const fmt = (iso: string) =>
-  new Date(iso).toLocaleString("en-GB", {
+const fmt = (iso?: string) => {
+  const d = iso ? new Date(iso) : new Date();
+  const valid = Number.isNaN(d.getTime()) ? new Date() : d;
+  return valid.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
     hour: "numeric",
     minute: "2-digit",
   });
+};
 
 export function RegistrationDonePage() {
   const r = (useLocation().state as { registration?: Registration } | null)
@@ -37,8 +41,8 @@ export function RegistrationDonePage() {
           Registration received
         </h1>
         <p className="max-w-[52ch] text-lg text-[#474252]">
-          Thanks, {r.firstName}. An admin reviews every new member. We’ll email{" "}
-          {r.email} when your account opens.
+          Thanks{r.firstName ? `, ${r.firstName}` : ""}. An admin reviews every
+          new member. We’ll email {r.email || "you"} when your account opens.
         </p>
         <Card className="w-full max-w-115 text-left">
           <KeyValue label="Submitted" value={fmt(r.submittedAt)} />
@@ -46,7 +50,10 @@ export function RegistrationDonePage() {
             label="Status"
             value={<Pill tone="pending">Under review</Pill>}
           />
-          <KeyValue label="Referred by" value={r.referredBy ?? "—"} />
+          <KeyValue
+            label="Referred by"
+            value={formatReferrer(r.referredBy) ?? "—"}
+          />
         </Card>
         <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:justify-center">
           <ButtonLink to={paths.login}>Go to log in</ButtonLink>

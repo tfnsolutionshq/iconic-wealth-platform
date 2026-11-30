@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Download, LoaderCircle, Search, ShieldCheck } from "lucide-react";
+import { Download, Search, ShieldCheck } from "lucide-react";
 import type {
   AdminSavingsDashboard,
   AdminSavingsMember,
@@ -10,7 +10,17 @@ import { formatNaira, MONTHS, MONTHS_SHORT } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { useAuth } from "../../../contexts/AuthContext";
-import { Button, Card, Chips, DataTable, Kpi, Pill, SelectField } from "../../../design-system";
+import {
+  Button,
+  Card,
+  Chips,
+  DataTable,
+  Kpi,
+  LoadingScreen,
+  LoadingSpinner,
+  Pill,
+  SelectField,
+} from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { paths } from "../../../routes/paths";
 import { downloadCsv } from "../../../utils/csv";
@@ -172,8 +182,8 @@ export function AdminSavingsPage() {
             </p>
           </div>
           {chartLoading || !data ? (
-            <div className="flex h-40 items-center justify-center gap-2" role="status" aria-live="polite">
-              <LoaderCircle className="animate-spin text-brand" size={18} />
+            <div className="flex h-40 flex-col items-center justify-center gap-2" role="status" aria-live="polite">
+              <LoadingSpinner size="sm" />
               <p className="text-sm font-semibold text-mute">Loading savings…</p>
             </div>
           ) : (
@@ -219,10 +229,7 @@ export function AdminSavingsPage() {
         </div>
 
         {loading ? (
-          <Card className="flex h-40 items-center justify-center gap-2" role="status" aria-live="polite">
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">Loading members…</p>
-          </Card>
+          <LoadingScreen label="Loading members…" />
         ) : (
           <DataTable<AdminSavingsMember>
             rows={members}

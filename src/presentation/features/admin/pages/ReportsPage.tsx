@@ -6,7 +6,6 @@ import {
   Clock3,
   CreditCard,
   Download,
-  LoaderCircle,
   ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
@@ -24,6 +23,7 @@ import {
   Card,
   cn,
   DataTable,
+  LoadingScreen,
   OpenDecisionTag,
   Select,
 } from "../../../design-system";
@@ -239,16 +239,7 @@ export function ReportsPage() {
           </div>
 
           {loading || !result ? (
-            <Card
-              role="status"
-              aria-live="polite"
-              className="flex min-h-48 items-center justify-center gap-2"
-            >
-              <LoaderCircle className="animate-spin text-brand" size={18} />
-              <p className="text-sm font-semibold text-mute">
-                Loading reports…
-              </p>
-            </Card>
+            <LoadingScreen label="Loading reports…" />
           ) : (
             <>
               <DataTable<string[]>

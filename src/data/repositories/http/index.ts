@@ -71,6 +71,7 @@ import type { PlatformSettings } from "@/domain/rules";
 import {
   DEFAULT_SETTINGS,
   formatNaira,
+  formatReferrer,
   formatShortDate,
   interestWizardProgress,
   MONTHS,
@@ -112,7 +113,12 @@ import type {
   TestimonialQuery,
   TestimonialRepository,
   VerifiedContribution,
+  AdminEditMemberInput,
+  AdminResetCredentialsInput,
+  ApiInterestYearDetails,
+  ApiInterestYearMemberRow,
   ApiMember,
+  ApiMemberDetail,
   ApiMemberPage,
   ApiMemberStatus,
   TransactionCounts,
@@ -172,12 +178,13 @@ function mapAdminMemberRow(raw: ApiMember | MemberListRow): MemberListRow {
     `${m.first_name ?? ""} ${m.last_name ?? ""}`.trim() ||
     m.email;
   return {
-    id: m.member_id || m.id,
+    id: m.id || m.member_id,
+    memberCode: m.member_id || m.id,
     name,
     status: m.status === "active" ? "Active" : "Suspended",
     accountStatus: m.status,
     joinedOn: m.created_at?.slice(0, 10) ?? "",
-    referredBy: m.referred_by ?? undefined,
+    referredBy: formatReferrer(m.referred_by),
     ...(extras.targetKobo !== undefined
       ? { targetKobo: extras.targetKobo }
       : {}),
@@ -1674,6 +1681,111 @@ function mapInterestDetail(
   };
 }
 
+/** Maps `GET /admin/interest/year/:year` into `ApiInterestYearDetails`. */
+function mapInterestYearDetails(
+  payload: unknown,
+  fallbackYear = 0,
+): ApiInterestYearDetails {
+  const data = asRecord(unwrapData<unknown>(payload) ?? payload);
+  const approval = asRecord(data.approval);
+  const batchRaw = data.payout_batch ? asRecord(data.payout_batch) : null;
+  const ranges = readArray(data.ranges ?? data.bands).map(mapInterestBand);
+  const rateTypeRaw = readString(data.rate_type, data.rateMode)?.toLowerCase();
+  const rateType: "fixed" | "range" =
+    rateTypeRaw === "range" || ranges.length > 0 ? "range" : "fixed";
+
+  const members: ApiInterestYearMemberRow[] = readArray(data.members).map(
+    (item) => {
+      const r = asRecord(item);
+      const m = asRecord(r.member);
+      const eligRaw = readString(
+        r.eligibility,
+        r.eligibility_label,
+      )?.toLowerCase();
+      const eligibility: "Eligible" | "Forfeited" =
+        eligRaw === "forfeited" ? "Forfeited" : "Eligible";
+      const savingsKobo =
+        readApiKobo(r, ["savings_amount", "savings", "contributions"]) ?? 0;
+      const interestKobo =
+        readApiKobo(r, ["interest_amount", "interest"]) ?? 0;
+      const totalPayoutKobo =
+        r.total_payout == null
+          ? null
+          : (readApiKobo(r, ["total_payout", "total"]) ??
+            savingsKobo + interestKobo);
+
+      return {
+        id: readString(r.id) ?? "",
+        memberId: readString(m.id, r.member_id) ?? "",
+        memberCode:
+          readString(m.member_id, m.code, r.member_code, m.id) ?? "",
+        memberName:
+          readString(m.name, m.full_name, r.member_name) ?? "—",
+        savingsKobo,
+        interestKobo,
+        totalPayoutKobo,
+        eligibility,
+        eligibilityLabel:
+          readString(r.eligibility_label) ?? eligibility,
+        forfeitureReason: readString(r.forfeiture_reason, r.reason) ?? null,
+        payoutId: readString(r.payout_id) ?? null,
+        payoutStatus: readString(r.payout_status) ?? null,
+        payoutStatusLabel: readString(r.payout_status_label) ?? null,
+        failureReason: readString(r.failure_reason) ?? null,
+      };
+    },
+  );
+
+  return {
+    interestConfigId:
+      readString(data.interest_config_id, data.id) ?? "",
+    year: Math.trunc(readNumber(data.year) ?? fallbackYear),
+    status: readString(data.status) ?? "approved",
+    statusLabel: readString(data.status_label, data.status) ?? "Approved",
+    rateType,
+    rate: readNumber(data.rate) ?? null,
+    ranges,
+    proportionalBasis: readBoolean(data.proportional_basis) ?? true,
+    eligibleMembers: Math.trunc(
+      readNumber(data.eligible_members, data.eligible) ?? 0,
+    ),
+    forfeitedMembers: Math.trunc(
+      readNumber(data.forfeited_members, data.forfeited) ?? 0,
+    ),
+    eligibleContributionsKobo:
+      readApiKobo(data, ["eligible_contributions", "contributions"]) ?? 0,
+    totalInterestKobo:
+      readApiKobo(data, ["total_interest", "interest"]) ?? 0,
+    paidOutKobo: readApiKobo(data, ["paid_out"]) ?? 0,
+    approval: {
+      preparedBy:
+        readPersonName(approval.prepared_by ?? data.created_by ?? data.maker) ??
+        "—",
+      approvedBy:
+        readPersonName(
+          approval.approved_by ?? data.reviewed_by ?? data.checker,
+        ) ?? "—",
+      approvedAt:
+        readString(approval.approved_at, data.reviewed_at, data.approved_at) ??
+        null,
+    },
+    payoutBatch: batchRaw
+      ? {
+          batchCode: readString(batchRaw.batch_code, batchRaw.id) ?? null,
+          status: readString(batchRaw.status) ?? null,
+          statusLabel: readString(batchRaw.status_label) ?? null,
+          membersCount: Math.trunc(readNumber(batchRaw.members_count) ?? 0),
+          totalPayoutKobo:
+            readApiKobo(batchRaw, ["total_payout", "total"]) ?? 0,
+          paidCount: Math.trunc(readNumber(batchRaw.paid_count) ?? 0),
+          failedCount: Math.trunc(readNumber(batchRaw.failed_count) ?? 0),
+          pendingCount: Math.trunc(readNumber(batchRaw.pending_count) ?? 0),
+        }
+      : null,
+    members,
+  };
+}
+
 /** Reads a workflow from an envelope, a `{ workflow }` wrapper or a bare payload. */
 function readInterestWorkflow(payload: unknown, fallbackYear = 0) {
   const unwrapped = unwrapData<unknown>(payload);
@@ -1689,7 +1801,14 @@ function readPayoutBatchStatus(value: unknown): PayoutBatchStatus {
     .toLowerCase()
     .replace(/[_-]+/g, " ")
     .trim();
-  if (text.includes("return")) return "Returned to maker";
+  if (
+    text.includes("await") ||
+    text.includes("pending") ||
+    text.includes("submit")
+  )
+    return "Awaiting approval";
+  if (text.includes("return") || text.includes("reject"))
+    return "Returned to maker";
   if (text.includes("partial")) return "Partial";
   if (text.includes("process") || text.includes("disburs")) return "Processing";
   if (text.includes("complete") || text.includes("paid")) return "Completed";
@@ -1762,7 +1881,9 @@ function mapPayoutRow(raw: unknown): PayoutRow {
       .filter(Boolean)
       .join(" ");
   const reason = readString(r.reason, r.failure_reason, r.failureReason);
+  const rowId = readString(r.id, r.payout_id, r.payoutId);
   return {
+    ...(rowId ? { id: rowId } : {}),
     memberId,
     memberName:
       readPersonName(r.memberName ?? r.member_name ?? r.name ?? member) ||
@@ -1791,6 +1912,9 @@ function mapPayoutBatch(raw: unknown): PayoutBatch {
   const rows = readArray(r.rows ?? r.payouts ?? r.recipients ?? r.items).map(
     mapPayoutRow,
   );
+  const firstRow = asRecord(
+    readArray(r.rows ?? r.payouts ?? r.recipients ?? r.items)[0],
+  );
   const checker = readPersonName(r.checker ?? r.approved_by ?? r.approver);
   const returnReason = readString(
     r.returnReason,
@@ -1805,9 +1929,24 @@ function mapPayoutBatch(raw: unknown): PayoutBatch {
     r.configuration_id,
     asRecord(r.interest_config).id,
     asRecord(r.interestConfiguration).id,
+    firstRow.interest_config_id,
+    firstRow.interestConfigId,
   );
-  const id = readString(r.id, r.batch_id, r.batchId, r.reference) ?? "";
-  const batchCode = readString(r.batch_code, r.batchCode, r.code);
+  const id =
+    readString(
+      r.id,
+      r.batch_id,
+      r.batchId,
+      r.reference,
+      interestConfigId,
+    ) ?? "";
+  const batchCode = readString(
+    r.batch_code,
+    r.batchCode,
+    r.code,
+    firstRow.batch_code,
+    firstRow.batchCode,
+  );
   return {
     id,
     ...(batchCode ? { batchCode } : {}),
@@ -2103,7 +2242,7 @@ interface ApiLoginUser {
   state_of_residence?: string | null;
   residential_address?: string | null;
   how_heard_about_us?: string | null;
-  referred_by?: string | null;
+  referred_by?: ApiMember["referred_by"] | null;
   next_of_kin?: {
     name: string | null;
     relationship: string | null;
@@ -2172,7 +2311,7 @@ function mapApiLoginUser(u: ApiLoginUser): unknown {
       (u.status ?? "").toLowerCase() === "active" ? "Active" : "Suspended",
     // joinedOn is the account's join date, not the member's date of birth.
     joinedOn: u.created_at?.slice(0, 10) ?? u.dob ?? "",
-    referredBy: u.referred_by ?? undefined,
+    referredBy: formatReferrer(u.referred_by),
     community: "Locked" as const,
     onboarding: "PayoutAccount" as const,
     isProfileComplete: Boolean(u.is_profile_complete),
@@ -2262,77 +2401,138 @@ export class HttpRegistrationRepository implements RegistrationRepository {
     const phone = details.phone.startsWith("0")
       ? `+234${details.phone.slice(1)}`
       : details.phone;
-    const envelope = await this.http.post<ApiEnvelope<RegisterApiData>>(
-      "/auth/member/register",
-      {
-        first_name: details.firstName,
-        last_name: details.lastName,
-        dob: details.dateOfBirth,
-        gender: "female",
-        email: details.email,
-        phone,
-        state_of_residence: details.stateOfResidence,
-        residential_address: details.address,
-        how_heard_about_us: details.heardAboutUs,
-        referred_by: details.referredBy || undefined,
-      },
-    );
-    const data = envelope.data;
-    return {
-      emailSent: true,
-      message: envelope.message,
-      user: data?.user
-        ? {
-            id: data.user.id,
-            memberId: data.user.member_id,
-            firstName: data.user.first_name,
-            lastName: data.user.last_name,
-            email: data.user.email,
-            phone: data.user.phone,
-            status: data.user.status,
-          }
-        : undefined,
-      verification: data?.verification
-        ? {
-            expiresAt: data.verification.expires_at,
-            resendAvailableInSeconds:
-              data.verification.resend_available_in_seconds,
-          }
-        : undefined,
-    };
+    try {
+      const envelope = await this.http.post<ApiEnvelope<RegisterApiData>>(
+        "/auth/member/register",
+        {
+          first_name: details.firstName,
+          last_name: details.lastName,
+          dob: details.dateOfBirth,
+          gender: "female",
+          email: details.email,
+          phone,
+          state_of_residence: details.stateOfResidence,
+          residential_address: details.address,
+          how_heard_about_us: details.heardAboutUs,
+          referred_by: details.referredBy || undefined,
+        },
+      );
+      const data = envelope.data;
+      return {
+        emailSent: true,
+        message: envelope.message,
+        user: data?.user
+          ? {
+              id: data.user.id,
+              memberId: data.user.member_id,
+              firstName: data.user.first_name,
+              lastName: data.user.last_name,
+              email: data.user.email,
+              phone: data.user.phone,
+              status: data.user.status,
+            }
+          : undefined,
+        verification: data?.verification
+          ? {
+              expiresAt: data.verification.expires_at,
+              resendAvailableInSeconds:
+                data.verification.resend_available_in_seconds,
+            }
+          : undefined,
+      };
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
   }
 
   async resendEmailCode(email: string): Promise<RegistrationStarted> {
-    const envelope = await this.http.post<ApiEnvelope<RegisterApiData>>(
-      "/registrations/resend-code",
-      { email },
-    );
-    return {
-      emailSent: true,
-      message: envelope.message,
-    };
+    try {
+      const envelope = await this.http.post<ApiEnvelope<RegisterApiData>>(
+        "/registrations/resend-code",
+        { email },
+      );
+      return {
+        emailSent: true,
+        message: envelope.message,
+      };
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
   }
 
   async verifyEmailCode(email: string, code: string): Promise<boolean> {
-    const envelope = await this.http.post<ApiEnvelope<VerifyEmailApiData>>(
-      "/auth/member/register/verify-email",
-      { email, code },
-    );
-    const token = envelope.data?.token ?? envelope.data?.access_token;
-    if (token) this.onToken(token);
-    return envelope.success;
+    try {
+      const envelope = await this.http.post<ApiEnvelope<VerifyEmailApiData>>(
+        "/auth/member/register/verify-email",
+        { email, code },
+      );
+      const token = envelope.data?.token ?? envelope.data?.access_token;
+      if (token) this.onToken(token);
+      return envelope.success;
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
   }
 
   async submit(r: NewRegistration): Promise<Registration> {
-    return this.http.post<Registration>("/auth/member/register/complete", {
-      first_name: r.firstName,
-      last_name: r.lastName,
-      next_of_kin_name: r.nextOfKin.name,
-      relationship: r.nextOfKin.relationship,
-      next_of_kin_phone: r.nextOfKin.phone,
-      password: r.password,
-      password_confirmation: r.password,
-    });
+    try {
+      const payload = await this.http.post<ApiEnvelope<unknown> | unknown>(
+        "/auth/member/register/complete",
+        {
+          first_name: r.firstName,
+          last_name: r.lastName,
+          next_of_kin_name: r.nextOfKin.name,
+          relationship: r.nextOfKin.relationship,
+          next_of_kin_phone: r.nextOfKin.phone,
+          password: r.password,
+          password_confirmation: r.password,
+        },
+      );
+      const data = asRecord(unwrapData<unknown>(payload));
+      const user = asRecord(data.user ?? data.member ?? data.registration ?? data);
+      const submittedAt =
+        readString(
+          user.submitted_at,
+          user.submittedAt,
+          user.created_at,
+          user.createdAt,
+          data.submitted_at,
+          data.created_at,
+        ) ?? new Date().toISOString();
+      return {
+        id: readString(user.id, data.id) ?? `REG-${Date.now()}`,
+        firstName:
+          readString(user.first_name, user.firstName) || r.firstName,
+        lastName:
+          readString(user.last_name, user.lastName) || r.lastName,
+        gender: "Female",
+        dateOfBirth: readString(user.dob, user.dateOfBirth) || r.dateOfBirth,
+        email: readString(user.email) || r.email,
+        phone: readString(user.phone) || r.phone,
+        stateOfResidence:
+          readString(user.state_of_residence, user.stateOfResidence) ||
+          r.stateOfResidence,
+        address:
+          readString(user.residential_address, user.address) || r.address,
+        heardAboutUs:
+          readString(user.how_heard_about_us, user.heardAboutUs) ||
+          r.heardAboutUs,
+        referredBy:
+          formatReferrer(user.referred_by ?? user.referredBy) ||
+          formatReferrer(r.referredBy) ||
+          undefined,
+        nextOfKin: {
+          name: r.nextOfKin.name,
+          relationship: r.nextOfKin.relationship,
+          phone: r.nextOfKin.phone,
+        },
+        submittedAt,
+        status: "New",
+        memberId: readString(user.member_id, user.memberId) || undefined,
+      };
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
   }
 }
 /** Bank record returned by GET /payout-account/banks. */
@@ -3885,14 +4085,14 @@ export class HttpAdminRepository implements AdminRepository {
       const user = asRecord(member.user ?? record.user);
       const id =
         readString(
+          record.id,
+          member.id,
+          user.id,
           record.member_id,
           record.memberId,
-          record.id,
           member.member_id,
           member.memberId,
-          member.id,
           user.member_id,
-          user.id,
         ) ?? "";
       const name =
         readString(
@@ -3947,18 +4147,156 @@ export class HttpAdminRepository implements AdminRepository {
       reason,
     });
   }
+  async getMemberDetail(id: string): Promise<ApiMemberDetail> {
+    const payload = await this.http.get<
+      ApiEnvelope<ApiMemberDetail> | ApiMemberDetail
+    >(`/admin/members/${encodeURIComponent(id)}`);
+    const data = unwrapData(payload);
+    if (!data) throw new Error("Member record not found.");
+    return data;
+  }
+  async editMember(
+    id: string,
+    input: AdminEditMemberInput,
+  ): Promise<ApiMemberDetail | null> {
+    try {
+      const body: Record<string, unknown> = {
+        reason: input.reason.trim(),
+      };
+      if (input.dob !== undefined && input.dob.trim() !== "") {
+        body.dob = input.dob.trim();
+      }
+      if (input.phone !== undefined && input.phone.trim() !== "") {
+        body.phone = input.phone.trim();
+      }
+      if (input.email !== undefined && input.email.trim() !== "") {
+        body.email = input.email.trim();
+      }
+      if (
+        input.stateOfResidence !== undefined &&
+        input.stateOfResidence.trim() !== ""
+      ) {
+        body.state_of_residence = input.stateOfResidence.trim();
+      }
+      if (
+        input.residentialAddress !== undefined &&
+        input.residentialAddress.trim() !== ""
+      ) {
+        body.residential_address = input.residentialAddress.trim();
+      }
+      if (
+        input.nextOfKinName !== undefined &&
+        input.nextOfKinName.trim() !== ""
+      ) {
+        body.next_of_kin_name = input.nextOfKinName.trim();
+      }
+      if (
+        input.nextOfKinPhone !== undefined &&
+        input.nextOfKinPhone.trim() !== ""
+      ) {
+        body.next_of_kin_phone = input.nextOfKinPhone.trim();
+      }
+      if (input.bankCode !== undefined && input.bankCode.trim() !== "") {
+        body.bank_code = input.bankCode.trim();
+      }
+      if (
+        input.accountNumber !== undefined &&
+        input.accountNumber.trim() !== ""
+      ) {
+        body.account_number = input.accountNumber.trim();
+      }
+      if (input.monthlyTarget !== undefined) {
+        body.monthly_target = input.monthlyTarget;
+      }
+
+      const payload = await this.http.patch<
+        ApiEnvelope<ApiMemberDetail | { member?: ApiMemberDetail; user?: ApiMemberDetail }> | ApiMemberDetail
+      >(`/admin/members/${encodeURIComponent(id)}`, body);
+      const data = unwrapData(payload);
+      if (data && typeof data === "object" && "member" in data && data.member) {
+        return data.member;
+      }
+      if (data && typeof data === "object" && "user" in data && data.user) {
+        return data.user;
+      }
+      return (data as ApiMemberDetail | null) ?? null;
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
+  }
+  async resetMemberCredentials(
+    id: string,
+    input: AdminResetCredentialsInput,
+  ): Promise<string> {
+    try {
+      const payload = await this.http.post<ApiEnvelope<unknown> | unknown>(
+        `/admin/members/${encodeURIComponent(id)}/credentials`,
+        {
+          action: input.action,
+          channel: input.channel,
+        },
+      );
+      const envelope = asRecord(payload);
+      return (
+        readString(envelope.message) ??
+        (input.action === "resend_invite"
+          ? "Login invite sent."
+          : "Password reset link sent.")
+      );
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
+  }
   async approveMember(id: string): Promise<ApiMember> {
     const envelope = await this.http.post<ApiEnvelope<ApiMember>>(
-      `/admin/members/${id}/approve`,
+      `/admin/members/${encodeURIComponent(id)}/approve`,
     );
     return envelope.data!;
   }
   async rejectMember(id: string, reason: string): Promise<ApiMember> {
     const envelope = await this.http.post<ApiEnvelope<ApiMember>>(
-      `/admin/members/${id}/reject`,
+      `/admin/members/${encodeURIComponent(id)}/reject`,
       { reason },
     );
     return envelope.data!;
+  }
+  async suspendMember(id: string, reason: string): Promise<ApiMember | null> {
+    try {
+      const payload = await this.http.post<
+        ApiEnvelope<ApiMember | { member?: ApiMember; user?: ApiMember }> | ApiMember
+      >(`/admin/members/${encodeURIComponent(id)}/suspend`, {
+        reason: reason.trim(),
+      });
+      const data = unwrapData(payload);
+      if (data && typeof data === "object" && "member" in data && data.member) {
+        return data.member;
+      }
+      if (data && typeof data === "object" && "user" in data && data.user) {
+        return data.user;
+      }
+      return (data as ApiMember | null) ?? null;
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
+  }
+  async reinstateMember(id: string, reason: string): Promise<ApiMember | null> {
+    try {
+      const payload = await this.http.post<
+        ApiEnvelope<ApiMember | { member?: ApiMember; user?: ApiMember }> | ApiMember
+      >(`/admin/members/${encodeURIComponent(id)}/reinstate`, {
+        reason: reason.trim(),
+      });
+      const data = unwrapData(payload);
+      if (data && typeof data === "object" && "member" in data && data.member) {
+        return data.member;
+      }
+      if (data && typeof data === "object" && "user" in data && data.user) {
+        return data.user;
+      }
+      return (data as ApiMember | null) ?? null;
+    } catch (error) {
+      rethrowWithFieldErrors(error);
+    }
   }
   getSavingsDashboard(
     query: AdminSavingsQuery,
@@ -4028,6 +4366,13 @@ export class HttpAdminRepository implements AdminRepository {
       .then((payload) =>
         mapInterestDetail(payload, Number(interestConfigId) || 0),
       );
+  }
+  getInterestYearDetails(year: number | string) {
+    return this.http
+      .get<unknown>(
+        `/admin/interest/year/${encodeURIComponent(String(year))}`,
+      )
+      .then((payload) => mapInterestYearDetails(payload, Number(year) || 0));
   }
   createInterestConfig(payload: {
     year: number;
@@ -4111,34 +4456,80 @@ export class HttpAdminRepository implements AdminRepository {
       )
       .then(mapInterestEntriesPayload);
   }
-  getInterestPayouts(
+  async getInterestPayouts(
     interestConfigId: number | string,
     batch: { id?: string; year?: number; month?: string } = {},
   ) {
-    return this.http
-      .get<unknown>(
+    const [payload, listPayload, history] = await Promise.all([
+      this.http.get<unknown>(
         `/admin/interest/${encodeURIComponent(String(interestConfigId))}/payouts`,
-      )
-      .then((payload) => {
-        const data = asRecord(unwrapData<unknown>(payload));
-        const year =
-          batch.year ??
-          Math.trunc(readNumber(data.year, data.savings_year) ?? 0);
-        return {
-          ...mapPayoutBatch({
-            ...data,
-            id:
-              batch.id ??
-              readString(data.id, data.batch_id, data.batchId) ??
-              "",
-            year,
-            month: batch.month ?? readString(data.month, data.month_name) ?? "",
-          }),
-          // This endpoint is keyed by the config, so keep that id for the
-          // "savings year" link even when the payload omits it.
-          interestConfigId: String(interestConfigId),
-        };
-      });
+      ),
+      this.http.get<unknown>("/admin/payouts").catch(() => null),
+      this.getInterestHistory(interestConfigId).catch(
+        () => [] as [string, string, string][],
+      ),
+    ]);
+    const data = asRecord(unwrapData<unknown>(payload));
+    const listItem = readRecordList(listPayload, [
+      "batches",
+      "payouts",
+      "payout_batches",
+    ])
+      .map(asRecord)
+      .find(
+        (item) =>
+          readString(item.interest_config_id, item.id) ===
+            String(interestConfigId) ||
+          (batch.id &&
+            readString(item.batch_code, item.id) === String(batch.id)),
+      );
+    const firstRow = asRecord(readArray(data.payouts ?? data.rows)[0]);
+    const year =
+      batch.year ??
+      Math.trunc(
+        readNumber(
+          data.year,
+          data.savings_year,
+          listItem?.year,
+          firstRow.year,
+        ) ?? 0,
+      );
+    const batchCode = readString(
+      data.batch_code,
+      data.batchCode,
+      listItem?.batch_code,
+      firstRow.batch_code,
+      batch.id?.startsWith("PB-") ? batch.id : undefined,
+    );
+    const mapped = mapPayoutBatch({
+      ...listItem,
+      ...data,
+      id:
+        readString(
+          data.id,
+          data.batch_id,
+          data.batchId,
+          listItem?.id,
+          String(interestConfigId),
+        ) ?? "",
+      batch_code: batchCode,
+      year,
+      month:
+        batch.month ??
+        readString(
+          data.month,
+          data.month_name,
+          listItem?.disbursement,
+          "December",
+        ) ??
+        "December",
+    });
+    return {
+      ...mapped,
+      ...(batchCode ? { batchCode } : {}),
+      interestConfigId: String(interestConfigId),
+      history: mapped.history.length > 0 ? mapped.history : history,
+    };
   }
   createInterestPayouts(interestConfigId: number | string) {
     return this.http
@@ -4152,10 +4543,15 @@ export class HttpAdminRepository implements AdminRepository {
         interestConfigId: String(interestConfigId),
       }));
   }
-  submitInterest(year: number, note: string, by: string) {
+  submitInterest(interestConfigId: number | string, note: string, by: string) {
     return this.http
-      .post<unknown>(`/admin/interest/${year}/submit`, { note, by })
-      .then((payload) => readInterestWorkflow(payload, year));
+      .post<unknown>(
+        `/admin/interest/${encodeURIComponent(String(interestConfigId))}/submit`,
+        { note, by },
+      )
+      .then((payload) =>
+        readInterestWorkflow(payload, Number(interestConfigId) || 0),
+      );
   }
   decideInterest(
     interestConfigId: number | string,
@@ -4231,49 +4627,75 @@ export class HttpAdminRepository implements AdminRepository {
       }),
     };
   }
-  getPayoutBatch(id: string) {
-    return this.http
-      .get<unknown>(`/admin/payouts/${id}`)
-      .then(readPayoutBatchPayload);
+  async getPayoutBatch(id: string) {
+    try {
+      return await this.getInterestPayouts(id, { id });
+    } catch {
+      return this.http
+        .get<unknown>(`/admin/payouts/${encodeURIComponent(id)}`)
+        .then(readPayoutBatchPayload);
+    }
   }
-  decideBatch(
+  async decideBatch(
     id: string,
     decision: "Approved" | "Returned",
     opts: { by: string; role?: AdminRole; reason?: string },
   ) {
-    return this.http
-      .post<unknown>(`/admin/payouts/${id}/decision`, { decision, ...opts })
-      .then(readPayoutBatchPayload);
+    if (decision === "Approved") {
+      return this.startDisbursement(id, opts.by);
+    }
+    await this.decideInterest(id, "Returned", opts);
+    const batch = await this.getInterestPayouts(id, { id });
+    return {
+      ...batch,
+      status: "Returned to maker" as const,
+      returnReason: opts.reason,
+      checker: opts.by,
+    };
   }
-  resubmitBatch(id: string, by: string) {
-    return this.http
-      .post<unknown>(`/admin/payouts/${id}/resubmit`, { by })
-      .then(readPayoutBatchPayload);
+  async resubmitBatch(id: string, by: string) {
+    void by;
+    return this.getInterestPayouts(id, { id });
   }
-  startDisbursement(id: string, by: string) {
-    return this.http
-      .post<unknown>(`/admin/payouts/${id}/disburse`, { by })
-      .then(readPayoutBatchPayload);
+  async startDisbursement(id: string, _by: string) {
+    await this.http.post<unknown>(
+      `/admin/interest/${encodeURIComponent(id)}/payouts/disburse`,
+    );
+    return this.getInterestPayouts(id, { id });
   }
-  retryPayout(id: string, _memberId: string, by: string) {
-    return this.http
-      .post<unknown>(`/admin/payouts/${id}/retry`, {
-        memberId: _memberId,
-        by,
-      })
-      .then(readPayoutBatchPayload);
+  async retryPayout(id: string, payoutOrMemberId: string, _by: string) {
+    await this.http.post<unknown>(
+      `/admin/interest/${encodeURIComponent(id)}/payouts/${encodeURIComponent(payoutOrMemberId)}/retry`,
+    );
+    return this.getInterestPayouts(id, { id });
   }
-  markPayoutPaid(
+  async markPayoutPaid(
     id: string,
-    memberId: string,
+    payoutOrMemberId: string,
     opts: { method: string; proof: string; note: string; by: string },
   ) {
-    return this.http
-      .post<unknown>(`/admin/payouts/${id}/mark-paid`, {
-        memberId,
-        ...opts,
-      })
-      .then(readPayoutBatchPayload);
+    await this.http.post<unknown>(
+      `/admin/interest/${encodeURIComponent(id)}/payouts/${encodeURIComponent(payoutOrMemberId)}/mark-paid`,
+      {
+        proof_reference: opts.proof.trim() || opts.note.trim(),
+        method: opts.method,
+        note: opts.note.trim(),
+      },
+    );
+    return this.getInterestPayouts(id, { id });
+  }
+  async markPayoutFailed(
+    id: string,
+    payoutOrMemberId: string,
+    opts: { reason: string; by: string },
+  ) {
+    await this.http.post<unknown>(
+      `/admin/interest/${encodeURIComponent(id)}/payouts/${encodeURIComponent(payoutOrMemberId)}/mark-failed`,
+      {
+        failure_reason: opts.reason.trim(),
+      },
+    );
+    return this.getInterestPayouts(id, { id });
   }
   getReports(query: AdminReportsQuery) {
     const p = new URLSearchParams({ year: String(query.year) });
@@ -4341,7 +4763,9 @@ export class HttpAdminRepository implements AdminRepository {
     change: string;
     category: AuditEntry["category"];
   }) {
-    return this.http.post<AuditEntry>("/admin/audit-log", e);
+    // The backend records audit entries automatically on each write endpoint
+    // and only exposes `GET /admin/audit-logs`; `POST /admin/audit-log` 404s.
+    return Promise.resolve({ id: "", ...e });
   }
   async listAdmins() {
     const payload = await this.http.get<unknown>("/admin/staff");
@@ -4375,10 +4799,19 @@ export class HttpAdminRepository implements AdminRepository {
       }
     );
   }
-  async setAdminStatus(id: string, status: AdminListItem["status"]) {
+  async setAdminStatus(
+    id: string,
+    status: AdminListItem["status"],
+    reason?: string,
+  ) {
     const action = status === "Deactivated" ? "suspend" : "reinstate";
+    const defaultReason =
+      status === "Deactivated"
+        ? "Account deactivated by Super Admin."
+        : "Account reinstated by Super Admin.";
     const payload = await this.http.post<unknown>(
-      `/admin/members/${id}/${action}`,
+      `/admin/members/${encodeURIComponent(id)}/${action}`,
+      { reason: reason?.trim() || defaultReason },
     );
     return (
       mapStaffAdmin(unwrapData<unknown>(payload) ?? payload) ?? {

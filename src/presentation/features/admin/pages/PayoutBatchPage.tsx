@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Check, Download, LoaderCircle, Search } from "lucide-react";
+import { Check, Download, Search } from "lucide-react";
 import type {
   AuditCategory,
   PayoutBatch,
@@ -19,6 +19,7 @@ import {
   Chips,
   DataTable,
   Kpi,
+  LoadingScreen,
   Modal,
   Pill,
   type Tone,
@@ -95,6 +96,8 @@ export function PayoutBatchPage() {
   const [method, setMethod] = useState("Bank transfer");
   const [proof, setProof] = useState("");
   const [note, setNote] = useState("");
+  const [failRow, setFailRow] = useState<PayoutRow | null>(null);
+  const [failReason, setFailReason] = useState("");
 
   const reload = async () => {
     if (!id) return;
@@ -185,18 +188,33 @@ export function PayoutBatchPage() {
     return (
       <>
         <AdminPageHeader title="Payout batch" back={paths.admin.payouts} />
-        <p className="p-8 text-mute">Loading…</p>
+        <div className="px-4 py-5 sm:px-8 sm:py-6">
+          <LoadingScreen label="Loading payout batch…" />
+        </div>
       </>
     );
 
   const failed = b.rows.filter((r) => r.status === "Failed").length;
-  const isMaker = b.maker === adminName;
-  /** ADM-19/20: a different Super Admin checks. Makers never check their own batch. */
+  const normalizedMaker = (b.maker ?? "").trim().toLowerCase();
+  const normalizedAdmin = adminName.trim().toLowerCase();
+  const isMaker =
+    Boolean(normalizedMaker) &&
+    normalizedMaker !== "—" &&
+    normalizedMaker === normalizedAdmin;
+  /** ADM-19/20: A different Super Admin must approve or reject payout batches. */
   const canCheck = isSuper && !isMaker;
   const assertCanCheck = () => {
     if (!isSuper) throw new Error("Only a Super Admin can approve a batch.");
-    if (isMaker) throw new Error("You can’t approve or return a batch you prepared.");
+    if (isMaker) {
+      throw new Error(
+        "You can’t approve or reject a payout batch you created. A different Super Admin must approve it.",
+      );
+    }
   };
+  const batchLabel =
+    b.batchCode ??
+    (b.id.startsWith("PB-") ? b.id : `PB-${b.year || new Date().getFullYear()}-12`);
+  const configKey = interestConfig || b.interestConfigId || b.id;
   const count = (t: Tab) =>
     t === "All"
       ? b.rows.length
@@ -212,7 +230,7 @@ export function PayoutBatchPage() {
 
   const exportCsv = () => {
     downloadCsv(
-      `${b.id}.csv`,
+      `${batchLabel}.csv`,
       [
         "Member ID",
         "Name",
@@ -240,10 +258,13 @@ export function PayoutBatchPage() {
   return (
     <>
       <AdminPageHeader
-        title={`Payout batch ${b.id}`}
+        title={`Payout batch ${batchLabel}`}
         sub={
           <span className="flex items-center gap-2">
-            {b.month} {b.year} disbursement ·{" "}
+            {b.month.includes(String(b.year))
+              ? b.month
+              : `${b.month} ${b.year}`.trim()}{" "}
+            disbursement ·{" "}
             <Pill tone={BATCH_TONE[b.status]} icon={false}>
               {b.status}
             </Pill>
@@ -307,8 +328,8 @@ export function PayoutBatchPage() {
                 disabled={busy}
                 onClick={() =>
                   act(
-                    () => repos.admin.startDisbursement(b.id, adminName),
-                    "Disbursement finished.",
+                    () => repos.admin.startDisbursement(configKey, adminName),
+                    "Disbursement started.",
                   )
                 }
               >
@@ -327,16 +348,11 @@ export function PayoutBatchPage() {
         }
       />
       <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
-        {b.status === "Awaiting approval" && !canCheck && !isMaker && (
+        {b.status === "Awaiting approval" && !canCheck && (
           <Banner tone="neutral">
-            Prepared by {b.maker}. To approve, switch to Super Admin from the
-            top-right menu.
-          </Banner>
-        )}
-        {b.status === "Awaiting approval" && isMaker && (
-          <Banner tone="neutral">
-            You prepared this batch. Another Super Admin must approve or return
-            it — makers cannot check their own work.
+            {isMaker
+              ? "You created this payout batch. A different Super Admin must approve or reject it."
+              : `Prepared by ${b.maker}. Only a different Super Admin can approve or reject this payout batch.`}
           </Banner>
         )}
         {b.status === "Returned to maker" && (
@@ -345,11 +361,9 @@ export function PayoutBatchPage() {
           </Banner>
         )}
         {b.status === "Processing" && (
-          <Banner
-            tone="info"
-            icon={<LoaderCircle size={20} className="animate-spin" />}
-          >
-            Sending transfers to banks…
+          <Banner tone="info">
+            Disbursement in progress — mark transfers as paid or failed as they
+            settle.
           </Banner>
         )}
         {b.status === "Partial" && (
@@ -476,40 +490,74 @@ export function PayoutBatchPage() {
                 },
                 {
                   header: "Action",
-                  render: (r) =>
-                    r.status === "Failed" ? (
-                      <span className="flex gap-1.5">
-                        <Button
-                          size="sm"
-                          disabled={busy}
-                          onClick={() =>
-                            act(
-                              () =>
-                                repos.admin.retryPayout(
-                                  b.id,
-                                  r.memberId,
-                                  adminName,
-                                ),
-                              `Transfer to ${r.memberName} succeeded.`,
-                            )
-                          }
-                        >
-                          Retry
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setManual(r);
-                            setMethod("Bank transfer");
-                            setProof("");
-                            setNote("");
-                          }}
-                        >
-                          Mark paid
-                        </Button>
-                      </span>
-                    ) : null,
+                  render: (r) => {
+                    const rowId = r.id || r.memberId;
+                    if (r.status === "Failed") {
+                      return (
+                        <span className="flex flex-wrap gap-1.5">
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() =>
+                              act(
+                                () =>
+                                  repos.admin.retryPayout(
+                                    configKey,
+                                    rowId,
+                                    adminName,
+                                  ),
+                                `Transfer to ${r.memberName} retried.`,
+                              )
+                            }
+                          >
+                            Retry
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setManual(r);
+                              setMethod("Bank transfer");
+                              setProof("");
+                              setNote("");
+                            }}
+                          >
+                            Mark paid
+                          </Button>
+                        </span>
+                      );
+                    }
+                    if (r.status === "Pending") {
+                      return (
+                        <span className="flex flex-wrap gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setManual(r);
+                              setMethod("Bank transfer");
+                              setProof("");
+                              setNote("");
+                            }}
+                          >
+                            Mark paid
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-fail"
+                            onClick={() => {
+                              setFailRow(r);
+                              setFailReason("");
+                            }}
+                          >
+                            Mark failed
+                          </Button>
+                        </span>
+                      );
+                    }
+                    return <span className="text-xs font-semibold text-mute">—</span>;
+                  },
                 },
               ]}
             />
@@ -549,7 +597,7 @@ export function PayoutBatchPage() {
 
       <Modal
         open={approveOpen}
-        title={`Approve batch ${b.id}`}
+        title={`Approve batch ${batchLabel}`}
         onClose={() => setApproveOpen(false)}
         footer={
           <>
@@ -560,7 +608,9 @@ export function PayoutBatchPage() {
               disabled={!reviewed || busy || !canCheck}
               title={
                 !canCheck
-                  ? "A different Super Admin must approve this batch"
+                  ? isMaker
+                    ? "You can’t approve a payout batch you created"
+                    : "Only a different Super Admin can approve this batch"
                   : reviewed
                     ? undefined
                     : "Tick the review box first"
@@ -570,20 +620,20 @@ export function PayoutBatchPage() {
                   () => {
                     assertCanCheck();
                     return repos.admin
-                      .decideBatch(b.id, "Approved", {
+                      .decideBatch(configKey, "Approved", {
                         by: adminName,
                         role: admin?.role,
                       })
                       .then((nb) => {
                         audit(
                           "Approved payout batch",
-                          b.id,
+                          batchLabel,
                           `${formatNaira(b.savingsKobo + b.interestKobo)} · ${b.count} members`,
                         );
                         return nb;
                       });
                   },
-                  "Batch approved. Start disbursement.",
+                  "Batch approved and disbursement started.",
                   () => setApproveOpen(false),
                 )
               }
@@ -619,13 +669,13 @@ export function PayoutBatchPage() {
                   () => {
                     assertCanCheck();
                     return repos.admin
-                      .decideBatch(b.id, "Returned", {
+                      .decideBatch(configKey, "Returned", {
                         by: adminName,
                         role: admin?.role,
                         reason,
                       })
                       .then((nb) => {
-                        audit("Returned payout batch", b.id, reason);
+                        audit("Returned payout batch", batchLabel, reason);
                         return nb;
                       });
                   },
@@ -664,23 +714,27 @@ export function PayoutBatchPage() {
               Cancel
             </Button>
             <Button
-              disabled={!proof || !note.trim() || busy}
+              disabled={(!proof.trim() && !note.trim()) || busy}
               onClick={() =>
                 manual &&
                 act(
                   () =>
                     repos.admin
-                      .markPayoutPaid(b.id, manual.memberId, {
-                        method,
-                        proof,
-                        note,
-                        by: adminName,
-                      })
+                      .markPayoutPaid(
+                        configKey,
+                        manual.id || manual.memberId,
+                        {
+                          method,
+                          proof: proof.trim() || note.trim(),
+                          note: note.trim() || proof.trim(),
+                          by: adminName,
+                        },
+                      )
                       .then((nb) => {
                         audit(
                           "Marked payout as paid manually",
-                          manual.reference,
-                          `${method} · ${proof}`,
+                          manual.reference || manual.memberId,
+                          `${method} · ${proof || note}`,
                         );
                         return nb;
                       }),
@@ -698,8 +752,8 @@ export function PayoutBatchPage() {
           <>
             <Card tone="soft">
               <p className="text-sm font-semibold">
-                {formatNaira(manual.totalKobo)} · failed because:{" "}
-                {manual.reason}
+                {formatNaira(manual.totalKobo)}
+                {manual.reason ? ` · failed because: ${manual.reason}` : ""}
               </p>
             </Card>
             <SelectField
@@ -712,17 +766,29 @@ export function PayoutBatchPage() {
               value={method}
               onChange={(e) => setMethod(e.target.value)}
             />
+            <label className="flex flex-col gap-1.5 text-sm font-bold">
+              Proof reference (e.g. TRF2026101500123456)
+              <input
+                type="text"
+                value={proof}
+                onChange={(e) => setProof(e.target.value)}
+                placeholder="Enter transfer reference or upload receipt below"
+                className="h-12 w-full rounded-input border-[1.5px] border-line bg-white px-3.5 text-[15px] font-semibold outline-none focus:border-brand"
+              />
+            </label>
             <label className="flex cursor-pointer items-center gap-2.5 rounded-input border-[1.5px] border-dashed border-line bg-white px-3.5 py-3 text-sm font-semibold text-mute">
               <input
                 type="file"
                 accept=".pdf,.jpg,.jpeg,.png"
                 className="hidden"
-                onChange={(e) => setProof(e.target.files?.[0]?.name ?? "")}
+                onChange={(e) =>
+                  setProof(e.target.files?.[0]?.name ?? proof)
+                }
               />
               {proof ? (
                 <b className="text-ink">{proof}</b>
               ) : (
-                "Upload proof (PDF, JPG or PNG)"
+                "Or upload proof (PDF, JPG or PNG)"
               )}
             </label>
             <label className="flex flex-col gap-1.5 text-sm font-bold">
@@ -731,12 +797,61 @@ export function PayoutBatchPage() {
                 rows={3}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Required"
+                placeholder="Optional note for the audit log"
                 className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
               />
             </label>
           </>
         )}
+      </Modal>
+
+      <Modal
+        open={!!failRow}
+        title={`Mark ${failRow?.memberName} payout as failed`}
+        onClose={() => setFailRow(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setFailRow(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={!failReason.trim() || busy}
+              onClick={() =>
+                failRow &&
+                act(
+                  () =>
+                    repos.admin.markPayoutFailed(
+                      configKey,
+                      failRow.id || failRow.memberId,
+                      {
+                        reason: failReason.trim(),
+                        by: adminName,
+                      },
+                    ),
+                  `${failRow.memberName} marked as failed.`,
+                  () => {
+                    setFailRow(null);
+                    setFailReason("");
+                  },
+                )
+              }
+            >
+              Mark as failed
+            </Button>
+          </>
+        }
+      >
+        <label className="flex flex-col gap-1.5 text-sm font-bold">
+          Failure reason
+          <textarea
+            rows={3}
+            value={failReason}
+            onChange={(e) => setFailReason(e.target.value)}
+            placeholder="e.g. Beneficiary account closed"
+            className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
+          />
+        </label>
       </Modal>
     </>
   );

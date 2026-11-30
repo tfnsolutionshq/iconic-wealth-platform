@@ -124,15 +124,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     clearSavingsDashboardCache();
-    await repos.auth.logout();
-    // Remove the token, raw user and session from localStorage. The UI clears
-    // immediately via the state setters above.
-    window.localStorage.removeItem(TOKEN_KEY);
-    window.localStorage.removeItem(USER_KEY);
-    window.localStorage.removeItem(SESSION_KEY);
-    setToken(null);
-    setUser(null);
-    setSession(null);
+    try {
+      await repos.auth.logout();
+    } catch {
+      // Clear local session even if the server token is already expired or unreachable.
+    } finally {
+      window.localStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(USER_KEY);
+      window.localStorage.removeItem(SESSION_KEY);
+      setToken(null);
+      setUser(null);
+      setSession(null);
+    }
   }, [repos]);
 
   const updateMember = useCallback((m: Member) => {

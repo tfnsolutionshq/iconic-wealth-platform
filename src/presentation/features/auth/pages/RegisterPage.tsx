@@ -123,8 +123,8 @@ export function RegisterPage() {
       if (error instanceof ValidationError) {
         const fieldErrors = mapRegistrationErrors(error.fields);
         setErrors((current) => ({ ...current, ...fieldErrors }));
-        // Field-level messages are shown inline; only show the banner for anything else.
-        setFormError(Object.keys(fieldErrors).length ? null : error.message);
+        const detailed = Object.values(error.fields).flat().filter(Boolean).join(" ");
+        setFormError(detailed || error.message);
       } else {
         setFormError(
           error instanceof Error
@@ -282,7 +282,11 @@ export function RegisterPage() {
                 value={d.dateOfBirth}
                 onChange={(e) => set("dateOfBirth")(e.target.value)}
                 error={errors.dateOfBirth}
-                hint="You must be 18 or older."
+                hint={
+                  <span className="font-semibold text-pending">
+                    You must be 18 or older.
+                  </span>
+                }
               />
               <SelectField
                 label="Gender"

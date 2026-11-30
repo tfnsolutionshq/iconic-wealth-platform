@@ -8,7 +8,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useServices } from "../../../contexts/ServicesContext";
-import { Button, Card, Kpi, Pill, SelectField } from "../../../design-system";
+import { Button, Card, Kpi, LoadingScreen, Pill, SelectField } from "../../../design-system";
 import { formatNaira } from "@/domain/rules";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import type { AdminRepository } from "@/domain/repositories";
@@ -65,7 +65,9 @@ export function AdminDashboardPage() {
         }
       />
       {!d ? (
-        <p className="p-8 text-mute">Loading…</p>
+        <div className="px-4 py-5 sm:px-8 sm:py-6">
+          <LoadingScreen label="Loading dashboard…" />
+        </div>
       ) : (
         <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
           <div className="grid gap-3.5 md:grid-cols-4">

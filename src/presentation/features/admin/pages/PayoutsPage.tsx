@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronLeft, ChevronRight, LoaderCircle, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import type { PayoutBatch } from "@/domain/entities";
 import type {
   PayoutBatchCounts,
@@ -12,9 +12,9 @@ import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
   Button,
-  Card,
   Chips,
   DataTable,
+  LoadingScreen,
   Modal,
   Pill,
   Select,
@@ -178,14 +178,7 @@ export function PayoutsPage() {
           />
         </div>
         {loading ? (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex min-h-48 items-center justify-center gap-2"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">Loading payouts…</p>
-          </Card>
+          <LoadingScreen label="Loading payouts…" />
         ) : (
           <DataTable<PayoutBatch>
             rows={list}
@@ -252,14 +245,13 @@ export function PayoutsPage() {
             ]}
           />
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-mute">
-            {loading
-              ? "Loading payouts…"
-              : meta.total === 0
+        {!loading && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] font-semibold text-mute">
+              {meta.total === 0
                 ? "No batches match these filters"
                 : `Showing ${firstRow}–${lastRow} of ${meta.total} payouts`}
-          </p>
+            </p>
           {meta.last_page > 1 && (
             <div className="flex items-center gap-2">
               <Button
@@ -297,7 +289,8 @@ export function PayoutsPage() {
               </Button>
             </div>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       <Modal

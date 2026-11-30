@@ -3,7 +3,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
-  LoaderCircle,
   Lock,
   Search,
 } from "lucide-react";
@@ -17,9 +16,9 @@ import { useToast } from "../../../contexts/ToastContext";
 import {
   Banner,
   Button,
-  Card,
   Chips,
   DataTable,
+  LoadingScreen,
   Pill,
   Select,
 } from "../../../design-system";
@@ -167,16 +166,7 @@ export function AuditLogPage() {
           </div>
         </div>
         {loading ? (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex min-h-48 items-center justify-center gap-2"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">
-              Loading audit log…
-            </p>
-          </Card>
+          <LoadingScreen label="Loading audit log…" />
         ) : (
           <DataTable
             rows={rows}
@@ -224,14 +214,13 @@ export function AuditLogPage() {
             ]}
           />
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-mute">
-            {loading
-              ? "Loading audit log…"
-              : meta?.total
+        {!loading && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] font-semibold text-mute">
+              {meta?.total
                 ? `Showing ${firstRow}–${lastRow} of ${meta.total}`
                 : "No audit entries match these filters"}
-          </p>
+            </p>
           {meta && meta.last_page > 1 && (
             <div className="flex items-center gap-2">
               <Button
@@ -261,7 +250,8 @@ export function AuditLogPage() {
               </Button>
             </div>
           )}
-        </div>
+          </div>
+        )}
         <Banner tone="neutral" icon={<Lock size={20} />}>
           Audit entries can’t be edited or deleted by anyone, including Super
           Admins. Actions you take in this build appear here.

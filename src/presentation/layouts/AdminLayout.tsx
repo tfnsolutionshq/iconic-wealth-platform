@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, NavLink, Outlet } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, useNavigate } from "react-router-dom";
 import {
   Banknote,
   Bell,
   Check,
   ChartColumn,
-  ChevronDown,
   ChevronLeft,
   FileText,
   History,
@@ -23,10 +22,8 @@ import {
 import type { AdminRole } from "@/domain/entities";
 import { useAuth } from "../contexts/AuthContext";
 import { useServices } from "../contexts/ServicesContext";
-import { useToast } from "../contexts/ToastContext";
 import { Logo, cn } from "../design-system";
 import { paths } from "../routes/paths";
-import { env } from "@/app/config/env";
 
 const GROUPS = [
   [
@@ -80,7 +77,13 @@ const NOTICE_TILE: Record<AdminNotice["tone"], string> = {
 
 export function AdminLayout() {
   const { session, logout } = useAuth();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const handleLogout = async () => {
+    setOpen(false);
+    await logout();
+    navigate(paths.login, { replace: true });
+  };
   if (session?.kind === "member")
     return <Navigate to={paths.member.home} replace />;
   if (session?.kind !== "admin") return <Navigate to={paths.login} replace />;
@@ -107,7 +110,7 @@ export function AdminLayout() {
           </span>
         </div>
         <button
-          onClick={logout}
+          onClick={handleLogout}
           className="mt-1.5 flex h-9.5 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
         >
           <LogOut size={18} />
@@ -148,7 +151,7 @@ export function AdminLayout() {
               </span>
             </div>
             <button
-              onClick={logout}
+              onClick={handleLogout}
               className="mt-1.5 flex h-11 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
             >
               <LogOut size={18} />
@@ -207,7 +210,7 @@ function AdminNav({ onNavigate }: { onNavigate?: () => void }) {
   );
 }
 
-/** Page header for every admin page: title, subtitle, optional back link and actions, notifications and (demo) role switcher. */
+/** Page header for every admin page: title, subtitle, optional back link, actions, notifications and current admin badge. */
 export function AdminPageHeader({
   title,
   sub,
@@ -219,51 +222,14 @@ export function AdminPageHeader({
   back?: string;
   actions?: ReactNode;
 }) {
-  const { session, switchAdminRole } = useAuth();
+  const { session } = useAuth();
   const { repos } = useServices();
-  const toast = useToast();
-  const [menu, setMenu] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [notices, setNotices] = useState<AdminNotice[] | null>(null);
   const notifRef = useRef<HTMLDivElement>(null);
-  const [people, setPeople] = useState<Partial<Record<AdminRole, string>>>({});
-  const wrapRef = useRef<HTMLDivElement>(null);
   const admin = session?.kind === "admin" ? session.admin : null;
-  /** The role switcher is a demo of maker-checker: available in demo mode. */
-  const canSwitch = env.demoMode;
   const roleLabel = (r: AdminRole) =>
     r === "SuperAdmin" ? "Super Admin" : "Administrator";
-
-  useEffect(() => {
-    if (!menu) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setMenu(false);
-    };
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenu(false);
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [menu]);
-
-  useEffect(() => {
-    if (!menu || people.Administrator) return;
-    let live = true;
-    Promise.all([
-      repos.admin.currentAdmin("Administrator"),
-      repos.admin.currentAdmin("SuperAdmin"),
-    ])
-      .then(([maker, checker]) => {
-        if (live)
-          setPeople({ Administrator: maker?.name, SuperAdmin: checker?.name });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [menu, people.Administrator, repos.admin]);
 
   useEffect(() => {
     if (!notifOpen) return;
@@ -364,15 +330,6 @@ export function AdminPageHeader({
     };
   }, [notifOpen, notices, repos.admin]);
 
-  const switchTo = async (r: AdminRole) => {
-    try {
-      await switchAdminRole(r);
-      setMenu(false);
-      toast(`Now acting as ${people[r] ?? roleLabel(r)} (${roleLabel(r)}).`);
-    } catch (e) {
-      toast((e as Error).message);
-    }
-  };
   return (
     <div className="relative z-30 flex min-h-20 shrink-0 flex-wrap items-center gap-x-4 gap-y-3 border-b border-line bg-white px-4 py-3 sm:px-8">
       {back && (
@@ -460,73 +417,19 @@ export function AdminPageHeader({
         )}
       </div>
       {admin && (
-        <div ref={wrapRef} className="relative shrink-0">
-          <button
-            onClick={() => canSwitch && setMenu((m) => !m)}
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            className={cn(
-              "flex items-center gap-2 rounded-pill border-[1.5px] border-line bg-white py-1 pr-2.5 pl-1",
-              canSwitch && "hover:border-brand",
-            )}
-          >
-            <span className="flex size-8 items-center justify-center rounded-full bg-[#f1dfb9] text-xs font-extrabold text-[#6e4a0c]">
-              {admin.name
-                .split(" ")
-                .map((n) => n[0])
-                .join("")}
+        <div className="flex shrink-0 items-center gap-2 rounded-pill border-[1.5px] border-line bg-white py-1 pr-3 pl-1">
+          <span className="flex size-8 items-center justify-center rounded-full bg-[#f1dfb9] text-xs font-extrabold text-[#6e4a0c]">
+            {admin.name
+              .split(" ")
+              .map((n) => n[0])
+              .join("")}
+          </span>
+          <span className="hidden flex-col text-left sm:flex">
+            <b className="text-[13px]">{admin.name}</b>
+            <span className="text-[11px] font-semibold text-mute">
+              {roleLabel(admin.role)}
             </span>
-            <span className="hidden flex-col text-left sm:flex">
-              <b className="text-[13px]">{admin.name}</b>
-              <span className="text-[11px] font-semibold text-mute">
-                {roleLabel(admin.role)}
-              </span>
-            </span>
-            {canSwitch && (
-              <ChevronDown
-                size={16}
-                className={cn("transition", menu && "rotate-180")}
-              />
-            )}
-          </button>
-          {menu && (
-            <div
-              role="menu"
-              className="absolute top-12 right-0 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-white shadow-xl"
-            >
-              <div className="px-3.5 pt-3 pb-1.5 text-xs font-semibold text-mute">
-                Switch role (demo of maker-checker)
-              </div>
-              {(["Administrator", "SuperAdmin"] as const).map((r) => {
-                const name = people[r] ?? roleLabel(r);
-                return (
-                  <button
-                    key={r}
-                    role="menuitem"
-                    onClick={() => switchTo(r)}
-                    className="flex w-full items-center gap-2.5 border-t border-line px-3.5 py-3 text-left text-sm font-bold hover:bg-soft"
-                  >
-                    <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#f1dfb9] text-[11px] font-extrabold text-[#6e4a0c]">
-                      {name
-                        .split(" ")
-                        .map((n) => n[0])
-                        .join("")}
-                    </span>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <b className="truncate text-[13px]">{name}</b>
-                      <span className="text-[11px] font-semibold text-mute">
-                        {roleLabel(r)} ·{" "}
-                        {r === "SuperAdmin" ? "checker" : "maker"}
-                      </span>
-                    </span>
-                    {admin.role === r && (
-                      <Check size={16} className="shrink-0" />
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          </span>
         </div>
       )}
     </div>

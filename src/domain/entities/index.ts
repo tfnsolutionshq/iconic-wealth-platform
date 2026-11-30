@@ -331,6 +331,8 @@ export interface AdminUser {
  */
 export interface MemberListRow {
   id: MemberId;
+  /** Short member code (e.g. `7NL7DY`) when `id` is the backend UUID. */
+  memberCode?: string;
   name: string;
   status: MemberStatus;
   accountStatus?: MemberAccountStatus;
@@ -570,6 +572,8 @@ export type PayoutRowStatus =
   | "Retrying"
   | "Pending";
 export interface PayoutRow {
+  /** Payout entry UUID (`id` in `GET /admin/interest/:interestConfig/payouts`), used for mark-paid/mark-failed/retry. */
+  id?: string;
   memberId: string;
   memberName: string;
   savingsKobo: Kobo;

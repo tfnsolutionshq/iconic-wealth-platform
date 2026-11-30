@@ -1403,6 +1403,37 @@ export class MockAdminRepository implements AdminRepository {
       meta: { current_page: 1, per_page: 15, last_page: 1, total: 0 },
     });
   }
+  async getMemberDetail(
+    _id: string,
+  ): Promise<import("@/domain/repositories").ApiMemberDetail> {
+    throw new Error("getMemberDetail is only available on the live API.");
+  }
+  async editMember(
+    id: string,
+    input: import("@/domain/repositories").AdminEditMemberInput,
+  ): Promise<import("@/domain/repositories").ApiMemberDetail | null> {
+    const m = members.find((x) => x.id === id);
+    if (m) {
+      if (input.dob) m.dateOfBirth = input.dob;
+      if (input.phone) m.phone = input.phone;
+      if (input.email) m.email = input.email;
+      if (input.stateOfResidence) m.stateOfResidence = input.stateOfResidence;
+      if (input.residentialAddress) m.address = input.residentialAddress;
+      if (input.nextOfKinName) m.nextOfKin.name = input.nextOfKinName;
+      if (input.nextOfKinPhone) m.nextOfKin.phone = input.nextOfKinPhone;
+    }
+    return delay(null);
+  }
+  async resetMemberCredentials(
+    _id: string,
+    input: import("@/domain/repositories").AdminResetCredentialsInput,
+  ): Promise<string> {
+    return delay(
+      input.action === "resend_invite"
+        ? "Login invite sent."
+        : "Password reset link sent.",
+    );
+  }
   async approveMember(
     _id: string,
   ): Promise<import("@/domain/repositories").ApiMember> {
@@ -1413,6 +1444,28 @@ export class MockAdminRepository implements AdminRepository {
     _reason: string,
   ): Promise<import("@/domain/repositories").ApiMember> {
     throw new Error("rejectMember is only available on the live API.");
+  }
+  async suspendMember(
+    id: string,
+    reason: string,
+  ): Promise<import("@/domain/repositories").ApiMember | null> {
+    const m = members.find((x) => x.id === id);
+    if (m) m.status = "Suspended";
+    const s = memberSummaries.find((x) => x.id === id);
+    if (s) s.status = "Suspended";
+    void reason;
+    return delay(null);
+  }
+  async reinstateMember(
+    id: string,
+    reason: string,
+  ): Promise<import("@/domain/repositories").ApiMember | null> {
+    const m = members.find((x) => x.id === id);
+    if (m) m.status = "Active";
+    const s = memberSummaries.find((x) => x.id === id);
+    if (s) s.status = "Active";
+    void reason;
+    return delay(null);
   }
   async decideRegistration(
     id: string,
@@ -1610,6 +1663,64 @@ export class MockAdminRepository implements AdminRepository {
       },
       120,
     );
+  }
+  async getInterestYearDetails(
+    year: number | string,
+  ): Promise<import("@/domain/repositories").ApiInterestYearDetails> {
+    const y = Number(year);
+    const w = interestOf(y);
+    const batch = payoutBatches.find((b) => b.year === y);
+    return delay({
+      interestConfigId: w.id ?? String(w.year),
+      year: w.year,
+      status: w.status.toLowerCase().replace(/\s+/g, "_"),
+      statusLabel: w.statusLabel || w.status,
+      rateType:
+        w.rateMode === "Contribution ranges" ? "range" : "fixed",
+      rate: w.rate,
+      ranges: w.bands ?? [],
+      proportionalBasis: true,
+      eligibleMembers: w.eligible,
+      forfeitedMembers: w.forfeited,
+      eligibleContributionsKobo: w.contributionsKobo,
+      totalInterestKobo: w.interestKobo,
+      paidOutKobo: w.contributionsKobo + w.interestKobo,
+      approval: {
+        preparedBy: w.maker ?? "—",
+        approvedBy: w.checker ?? "—",
+        approvedAt: w.approvedAt ?? null,
+      },
+      payoutBatch: batch
+        ? {
+            batchCode: batch.id,
+            status: batch.status.toLowerCase(),
+            statusLabel: batch.status,
+            membersCount: batch.count,
+            totalPayoutKobo: batch.savingsKobo + batch.interestKobo,
+            paidCount: batch.rows.filter((r) => r.status.startsWith("Paid")).length,
+            failedCount: batch.rows.filter((r) => r.status === "Failed").length,
+            pendingCount: batch.rows.filter((r) => r.status === "Pending").length,
+          }
+        : null,
+      members: batch
+        ? batch.rows.map((r, i) => ({
+            id: `ROW-${i + 1}`,
+            memberId: r.memberId,
+            memberCode: r.memberId,
+            memberName: r.memberName,
+            savingsKobo: r.savingsKobo,
+            interestKobo: r.interestKobo,
+            totalPayoutKobo: r.totalKobo,
+            eligibility: "Eligible" as const,
+            eligibilityLabel: "Eligible",
+            forfeitureReason: null,
+            payoutId: r.reference,
+            payoutStatus: r.status.toLowerCase(),
+            payoutStatusLabel: r.status,
+            failureReason: r.reason ?? null,
+          }))
+        : [],
+    });
   }
   async createInterestConfig(payload: {
     year: number;
@@ -1885,8 +1996,8 @@ export class MockAdminRepository implements AdminRepository {
       entries,
     });
   }
-  async submitInterest(year: number, note: string, by: string) {
-    const w = interestOf(year);
+  async submitInterest(year: number | string, note: string, by: string) {
+    const w = interestOf(Number(year));
     if (w.closed) throw new Error("Closed years are read-only.");
     if (!w.calc) throw new Error("Run the calculation first.");
     w.status = "Pending approval";
@@ -2226,7 +2337,7 @@ export class MockAdminRepository implements AdminRepository {
     opts: { method: string; proof: string; note: string; by: string },
   ) {
     const b = batchOf(id);
-    const r = b.rows.find((x) => x.memberId === memberId);
+    const r = b.rows.find((x) => x.memberId === memberId || x.id === memberId);
     if (!r) throw notFound("Payout row");
     if (!opts.proof || !opts.note.trim())
       throw new Error("Proof and a note are required.");
@@ -2239,6 +2350,24 @@ export class MockAdminRepository implements AdminRepository {
       opts.by,
     ]);
     completeBatchIfDone(b);
+    return delay(b);
+  }
+  async markPayoutFailed(
+    id: string,
+    payoutId: string,
+    opts: { reason: string; by: string },
+  ) {
+    const b = batchOf(id);
+    const r = b.rows.find((x) => x.id === payoutId || x.memberId === payoutId);
+    if (!r) throw notFound("Payout row");
+    r.status = "Failed";
+    r.reason = opts.reason.trim();
+    b.status = "Partial";
+    b.history.push([
+      new Date().toISOString(),
+      `Marked ${r.memberName} as failed: ${opts.reason.trim()}`,
+      opts.by,
+    ]);
     return delay(b);
   }
   async runReport(
