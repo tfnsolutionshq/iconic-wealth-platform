@@ -32,6 +32,7 @@ const PayoutPage = lazy(() => import('../features/member/pages/PayoutPage').then
 const PayoutDayPage = lazy(() => import('../features/member/pages/PayoutDayPage').then(m => ({ default: m.PayoutDayPage })));
 const AdminDashboardPage = lazy(() => import('../features/admin/pages/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage })));
 const MembersPage = lazy(() => import('../features/admin/pages/MembersPage').then(m => ({ default: m.MembersPage })));
+const MemberDetailPage = lazy(() => import('../features/admin/pages/MemberDetailPage').then(m => ({ default: m.MemberDetailPage })));
 const RegistrationsPage = lazy(() => import('../features/admin/pages/RegistrationsPage').then(m => ({ default: m.RegistrationsPage })));
 const AdminSavingsPage = lazy(() => import('../features/admin/pages/SavingsPage').then(m => ({ default: m.AdminSavingsPage })));
 const AdminTransactionsPage = lazy(() => import('../features/admin/pages/TransactionsPage').then(m => ({ default: m.AdminTransactionsPage })));
@@ -52,7 +53,7 @@ const PAGES: Record<string, ReactElement> = {
   '/member/wallet': <WalletPage />,
   '/member/activity': <ActivityPage />, '/member/activity/:id': <ReceiptPage />, '/member/notifications': <NotificationsPage />,
   '/member/profile': <ProfilePage />, '/member/support': <SupportPage />, '/member/payout': <PayoutPage />, '/member/payout/payout-day': <PayoutDayPage />,
-  '/admin': <AdminDashboardPage />, '/admin/members': <MembersPage />, '/admin/registrations': <RegistrationsPage />,
+  '/admin': <AdminDashboardPage />, '/admin/members': <MembersPage />, '/admin/members/:id': <MemberDetailPage />, '/admin/registrations': <RegistrationsPage />,
   '/admin/savings': <AdminSavingsPage />, '/admin/transactions': <AdminTransactionsPage />,
   '/admin/interest': <InterestPage />, '/admin/interest/:year': <InterestWorkflowPage />,
   '/admin/payouts': <PayoutsPage />, '/admin/payouts/:id': <PayoutBatchPage />,

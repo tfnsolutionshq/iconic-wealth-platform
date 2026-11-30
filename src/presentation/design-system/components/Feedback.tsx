@@ -50,20 +50,12 @@ export function Pill({
   );
 }
 
-/** Marks behaviour that depends on an open client decision (PRD section 22). Remove when decided. */
-export function OpenDecisionTag({
-  code,
-  children = "Pending client decision",
-}: {
+/** Marks behaviour that depends on an open client decision (PRD section 22). Hidden in production UI. */
+export function OpenDecisionTag(_props: {
   code: string;
   children?: ReactNode;
 }) {
-  return (
-    <span className="inline-flex w-max items-center gap-1.5 rounded-[10px] border-[1.5px] border-dashed border-gold bg-[#fffbf2] px-2.5 py-1 text-xs font-bold text-pending">
-      <Info size={13} />
-      {children} · {code}
-    </span>
-  );
+  return null;
 }
 
 export function Banner({

@@ -5,7 +5,6 @@ import {
   ChevronDown,
   Clock,
   Download,
-  LoaderCircle,
   Lock,
   Percent,
   RefreshCw,
@@ -25,6 +24,10 @@ import type {
   InterestWorkflow,
   MemberListRow,
 } from "@/domain/entities";
+import type {
+  ApiInterestYearDetails,
+  ApiInterestYearMemberRow,
+} from "@/domain/repositories";
 import {
   formatNaira,
   interestWizardProgress,
@@ -44,6 +47,8 @@ import {
   cn,
   DataTable,
   Kpi,
+  LoadingScreen,
+  LoadingSpinner,
   Modal,
   OpenDecisionTag,
   Pill,
@@ -101,6 +106,14 @@ function writeStoredConfigId(year: number, id: string) {
     window.localStorage.setItem(interestConfigIdKey(year), id);
   } catch {
     // Storage can be disabled; the in-memory id still drives this session.
+  }
+}
+function clearStoredConfigId(year: number) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem(interestConfigIdKey(year));
+  } catch {
+    // Storage can be disabled.
   }
 }
 
@@ -287,8 +300,11 @@ function BandSummary({ bands }: { bands: InterestBand[] }) {
 
 /** ADM-16, ADM-17: 8-stage maker-checker interest workflow. Past years are read-only. */
 export function InterestWorkflowPage() {
-  const { interestConfigId } = useParams();
-  const interestConfigIdValue = interestConfigId ?? "";
+  const { interestConfigId, year: yearParam } = useParams<{
+    interestConfigId?: string;
+    year?: string;
+  }>();
+  const interestConfigIdValue = interestConfigId ?? yearParam ?? "";
   /** A 4-digit route id is a savings year, which may not have a config yet. */
   const draftYear = /^\d{4}$/.test(interestConfigIdValue)
     ? Number(interestConfigIdValue)
@@ -299,6 +315,8 @@ export function InterestWorkflowPage() {
       (draftYear != null ? readStoredConfigId(draftYear) : null) ??
       interestConfigIdValue,
   );
+  const [yearDetails, setYearDetails] =
+    useState<ApiInterestYearDetails | null>(null);
   const { repos, clock } = useServices();
   const toast = useToast();
   const { session } = useAuth();
@@ -310,8 +328,8 @@ export function InterestWorkflowPage() {
   const [w, setW] = useState<InterestWorkflow | null>(null);
   const [preview, setPreview] = useState<InterestCalcRow[]>([]);
   const [stage, setStage] = useState(1);
-  /** The prototype creates the batch locally; no backend call is involved. */
   const [payoutBatchCreated, setPayoutBatchCreated] = useState(false);
+  const [createdBatchId, setCreatedBatchId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [period, setPeriod] = useState({ start: "", end: "", close: "" }); // kept for backward compatibility
@@ -503,17 +521,156 @@ export function InterestWorkflowPage() {
     });
   };
 
+  const applyYearDetails = (details: ApiInterestYearDetails) => {
+    setYearDetails(details);
+    if (details.interestConfigId) {
+      setActiveId(details.interestConfigId);
+    }
+    const statusMap: Record<string, InterestWorkflow["status"]> = {
+      paid_out: "Paid out",
+      approved: "Approved",
+      pending_approval: "Pending approval",
+      submitted: "Submitted",
+      returned: "Returned",
+      draft: "Draft",
+    };
+    const mappedStatus =
+      statusMap[details.status.toLowerCase()] ??
+      (details.statusLabel as InterestWorkflow["status"]) ??
+      "Approved";
+    const isClosedView =
+      details.year < new Date().getFullYear() || mappedStatus === "Paid out";
+
+    const workflowFromDetails: InterestWorkflow = {
+      id: details.interestConfigId || String(details.year),
+      year: details.year,
+      status: mappedStatus,
+      statusLabel: details.statusLabel || mappedStatus,
+      rate: details.rate,
+      rateMode:
+        details.rateType === "range" ? "Contribution ranges" : "Fixed rate",
+      eligible: details.eligibleMembers,
+      forfeited: details.forfeitedMembers,
+      contributionsKobo: details.eligibleContributionsKobo,
+      interestKobo: details.totalInterestKobo,
+      maker: details.approval.preparedBy,
+      checker: details.approval.approvedBy,
+      approvedAt: details.approval.approvedAt ?? undefined,
+      batchId:
+        details.payoutBatch?.batchCode ?? details.payoutBatch?.id ?? undefined,
+      closed: isClosedView,
+      stage: 8,
+      done: 8,
+      start: `${details.year}-01-01`,
+      end: `${details.year}-11-30`,
+      close: `${details.year + 1}-01-05`,
+      rounding: "Nearest naira",
+      bands: details.ranges,
+      scope: "All members",
+      selectedMemberIds: [],
+      excludedMemberIds: [],
+      calc: true,
+      note: "",
+      notified: true,
+      history: [],
+      currentStage: null,
+      completedStages: [
+        "configure",
+        "calculate",
+        "submit",
+        "approve",
+        "disburse",
+      ],
+      stages: [],
+      calculationRunAt: details.approval.approvedAt,
+      createdBy: { id: "", name: details.approval.preparedBy },
+      submittedBy: { id: "", name: details.approval.preparedBy },
+      reviewedBy: { id: "", name: details.approval.approvedBy },
+      submittedAt: details.approval.approvedAt,
+      reviewedAt: details.approval.approvedAt,
+    };
+    const previewRows: InterestCalcRow[] = details.members.map((m) => ({
+      memberId: m.memberCode || m.memberId,
+      memberName: m.memberName,
+      contributionsKobo: m.savingsKobo,
+      sharePct: 0,
+      interestKobo: m.interestKobo,
+      eligible: m.eligibility === "Eligible",
+      reason: m.forfeitureReason ?? undefined,
+      rate: details.rate,
+    }));
+    applyWorkflow({ workflow: workflowFromDetails, preview: previewRows }, 8);
+  };
+
   const reload = async (keepStage?: number) => {
     setLoading(true);
     try {
-      const d = await repos.admin.getInterest(activeId);
+      let resolvedId = activeId;
+      if (draftYear != null) {
+        try {
+          const details = await repos.admin.getInterestYearDetails(draftYear);
+          const statusLower = details.status.toLowerCase();
+          if (
+            draftYear < new Date().getFullYear() ||
+            statusLower === "paid_out"
+          ) {
+            applyYearDetails(details);
+            return;
+          }
+          if (details.interestConfigId) {
+            resolvedId = details.interestConfigId;
+            setActiveId(details.interestConfigId);
+            writeStoredConfigId(draftYear, details.interestConfigId);
+          }
+        } catch {
+          // Fall through to getInterest(resolvedId) or local draft if year details endpoint 404s
+        }
+      }
+      const d = await repos.admin.getInterest(resolvedId);
+      setYearDetails(null);
       applyWorkflow(d, keepStage);
+      if (
+        d.workflow.year &&
+        (d.workflow.closed || d.workflow.status === "Paid out")
+      ) {
+        repos.admin
+          .getInterestYearDetails(d.workflow.year)
+          .then((details) => {
+            setYearDetails(details);
+          })
+          .catch(() => {});
+      } else if (d.workflow.status === "Approved") {
+        // Check if a real payout batch already exists for this approved config
+        const cfgKey = d.workflow.id || resolvedId;
+        repos.admin
+          .getInterestPayouts(cfgKey, { year: d.workflow.year })
+          .then((batch) => {
+            const realBatchId =
+              batch.batchCode ||
+              (batch.id && batch.id !== String(cfgKey) ? batch.id : null);
+            if (realBatchId || batch.rows.length > 0) {
+              setCreatedBatchId(realBatchId ?? batch.id);
+              setPayoutBatchCreated(true);
+            }
+          })
+          .catch(() => {
+            // No payout batch exists yet — keep step 6 ready to create one
+          });
+      }
     } catch {
       if (draftYear == null) {
         setMissing(true);
         return;
       }
-      // No configuration exists for this year yet. Start a local draft so the
+      // For a past year with no configuration, show the Not found state.
+      if (draftYear < new Date().getFullYear()) {
+        setMissing(true);
+        return;
+      }
+      // Clear any stale config id stored from a previous staging reset.
+      clearStoredConfigId(draftYear);
+      setActiveId(String(draftYear));
+      // No configuration exists for the current year yet. Start a local draft so the
       // admin can complete steps 1 and 2, which create the real configuration.
       applyWorkflow({ workflow: createDraftWorkflow() }, keepStage ?? 1);
     } finally {
@@ -532,9 +689,10 @@ export function InterestWorkflowPage() {
    * Whenever the calculation stage is already complete, show the stored
    * calculation + entries. If they were never stored, rerun both endpoints once
    * and cache the pair under the same object.
+   * Skip this when rendering the read-only Interest Details view (`w.closed` or `yearDetails`).
    */
   useEffect(() => {
-    if (!w || w.done < 3) return;
+    if (!w || w.closed || yearDetails || w.done < 3) return;
     const key = activeId || String(w.year);
     const stored = readCalculationCache(key);
     if (stored) {
@@ -671,7 +829,7 @@ export function InterestWorkflowPage() {
   }, [stage, members.length, repos.admin]);
 
   useEffect(() => {
-    if (stage !== 8) return;
+    if (stage !== 8 || w?.closed || yearDetails) return;
     let live = true;
     setHistoryLoading(true);
     repos.admin
@@ -711,17 +869,8 @@ export function InterestWorkflowPage() {
     return (
       <>
         <AdminPageHeader title="Interest" back={paths.admin.interest} />
-        <div className="flex min-h-48 items-center justify-center px-4 py-5 sm:px-8 sm:py-6">
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex w-full max-w-xl items-center justify-center gap-2 p-6"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">
-              Loading interest configuration…
-            </p>
-          </Card>
+        <div className="px-4 py-5 sm:px-8 sm:py-6">
+          <LoadingScreen label="Loading interest configuration…" />
         </div>
       </>
     );
@@ -741,19 +890,79 @@ export function InterestWorkflowPage() {
     return (
       <>
         <AdminPageHeader title="Interest" back={paths.admin.interest} />
-        <p className="p-8 text-mute">Loading…</p>
+        <div className="px-4 py-5 sm:px-8 sm:py-6">
+          <LoadingScreen label="Loading interest configuration…" />
+        </div>
       </>
     );
 
-  /** The list endpoint does not expose a batch id, so mirror the prototype's PB-<year>-12. */
-  const payoutBatchId = w.batchId ?? `PB-${w.year}-12`;
-  const payoutBatchPath = paths.admin.payoutBatch(payoutBatchId, {
-    interestConfigId: activeId,
-    year: w.year,
-  });
+  const payoutBatchId =
+    createdBatchId ??
+    yearDetails?.payoutBatch?.batchCode ??
+    yearDetails?.payoutBatch?.id ??
+    w.batchId ??
+    null;
+  const payoutBatchPath = payoutBatchId
+    ? paths.admin.payoutBatch(payoutBatchId, {
+        interestConfigId: yearDetails?.interestConfigId || activeId,
+        year: w.year,
+      })
+    : paths.admin.payouts;
 
-  /* ---------- closed years: read-only ---------- */
-  if (w.closed) {
+  /* ---------- closed years / read-only interest details view ---------- */
+  if (w.closed || yearDetails) {
+    const detailRows: ApiInterestYearMemberRow[] = yearDetails
+      ? yearDetails.members
+      : preview.map((r, idx) => ({
+          id: `${r.memberId}-${idx}`,
+          memberId: r.memberId,
+          memberCode: r.memberId,
+          memberName: r.memberName,
+          savingsKobo: r.contributionsKobo,
+          interestKobo: r.interestKobo,
+          totalPayoutKobo: r.contributionsKobo + r.interestKobo,
+          eligibility: r.eligible ? "Eligible" : "Forfeited",
+          eligibilityLabel: r.eligible ? "Eligible" : "Forfeited",
+          forfeitureReason: r.reason ?? null,
+          payoutId: null,
+          payoutStatus: null,
+          payoutStatusLabel: null,
+          failureReason: null,
+        }));
+    const searchLower = q.trim().toLowerCase();
+    const filteredDetailRows = detailRows.filter(
+      (r) =>
+        !searchLower ||
+        `${r.memberName} ${r.memberCode} ${r.memberId}`
+          .toLowerCase()
+          .includes(searchLower),
+    );
+    const rateDisplay =
+      yearDetails != null
+        ? yearDetails.rateType === "range"
+          ? `${yearDetails.ranges.length} contribution band${yearDetails.ranges.length === 1 ? "" : "s"}`
+          : yearDetails.rate != null
+            ? `${yearDetails.rate}%`
+            : rateLabel(w)
+        : rateLabel(w);
+    const eligibleCount = yearDetails?.eligibleMembers ?? w.eligible;
+    const forfeitedCount = yearDetails?.forfeitedMembers ?? w.forfeited;
+    const eligibleContributions =
+      yearDetails?.eligibleContributionsKobo ?? w.contributionsKobo;
+    const totalInterest = yearDetails?.totalInterestKobo ?? w.interestKobo;
+    const preparedBy =
+      yearDetails?.approval.preparedBy ??
+      w.maker ??
+      w.createdBy?.name ??
+      "—";
+    const approvedBy =
+      yearDetails?.approval.approvedBy ??
+      w.checker ??
+      w.reviewedBy?.name ??
+      "—";
+    const approvedAt =
+      yearDetails?.approval.approvedAt ?? w.approvedAt ?? w.reviewedAt;
+
     return (
       <>
         <AdminPageHeader
@@ -763,42 +972,47 @@ export function InterestWorkflowPage() {
         />
         <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
           <Banner tone="neutral" icon={<Lock size={20} />}>
-            This period is closed. Figures below are the approved record.
+            This period is closed. Figures are shown for reference and can’t be
+            edited.
           </Banner>
           <div className="grid gap-3.5 md:grid-cols-4">
-            <Kpi label="Rate applied" value={rateLabel(w)} />
+            <Kpi
+              label="Rate applied"
+              value={rateDisplay}
+              note="Proportional to contributions"
+            />
             <Kpi
               label="Eligible members"
-              value={w.eligible.toLocaleString()}
-              note={`${w.forfeited} forfeited`}
+              value={eligibleCount.toLocaleString()}
+              note={`${forfeitedCount.toLocaleString()} forfeited`}
             />
             <Kpi
               label="Eligible contributions"
-              value={formatNaira(w.contributionsKobo)}
+              value={formatNaira(eligibleContributions)}
             />
             <Kpi
               label="Total interest"
-              value={formatNaira(w.interestKobo)}
-              note="Paid out"
+              value={formatNaira(totalInterest)}
+              note={yearDetails?.statusLabel ?? "Paid out"}
               tone="good"
             />
           </div>
-          <Card className="flex flex-col gap-1">
+          <Card className="flex flex-col gap-1.5">
             <h2 className="text-base font-extrabold">Approval</h2>
-            <div className="flex justify-between gap-3 py-2 text-sm">
+            <div className="flex justify-between gap-3 border-b border-line py-2 text-sm">
               <span className="font-semibold text-mute">Prepared by</span>
-              <b>{w.maker}</b>
+              <b>{preparedBy}</b>
             </div>
-            <div className="flex justify-between gap-3 py-2 text-sm">
+            <div className="flex justify-between gap-3 border-b border-line py-2 text-sm">
               <span className="font-semibold text-mute">Approved by</span>
               <b>
-                {w.checker ?? w.reviewedBy?.name ?? "—"} ·{" "}
-                {formatApprovalDate(w.approvedAt ?? w.reviewedAt)}
+                {approvedBy}
+                {approvedAt ? ` · ${formatApprovalDate(approvedAt)}` : ""}
               </b>
             </div>
             <div className="flex justify-between gap-3 py-2 text-sm">
               <span className="font-semibold text-mute">Payout batch</span>
-              {w.batchId ? (
+              {payoutBatchId ? (
                 <Link
                   to={payoutBatchPath}
                   className="font-bold text-brand underline underline-offset-2"
@@ -810,9 +1024,11 @@ export function InterestWorkflowPage() {
               )}
             </div>
           </Card>
-          <Card className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-extrabold">Members</h2>
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold">
+                Calculation per member (sample)
+              </h2>
               <label className="flex h-10 w-full items-center gap-2 rounded-xl border-[1.5px] border-line bg-white px-3 text-mute sm:ml-auto sm:w-64">
                 <Search size={16} />
                 <input
@@ -823,40 +1039,87 @@ export function InterestWorkflowPage() {
                 />
               </label>
             </div>
-            <DataTable<InterestCalcRow>
-              rows={filtered}
-              rowKey={(r) => r.memberId}
+            <DataTable<ApiInterestYearMemberRow>
+              rows={filteredDetailRows}
+              rowKey={(r) => r.id || r.memberId}
+              empty="No member calculations found for this period"
               columns={[
-                { header: "Member", render: (r) => <b>{r.memberName}</b> },
+                {
+                  header: "Member",
+                  render: (r) => (
+                    <span className="flex flex-col">
+                      <b>{r.memberName}</b>
+                      <span className="font-mono text-xs text-mute">
+                        {r.memberCode || r.memberId}
+                      </span>
+                    </span>
+                  ),
+                },
                 {
                   header: "Savings",
                   align: "right",
-                  render: (r) => formatNaira(r.contributionsKobo),
-                },
-                {
-                  header: "Rate",
-                  align: "right",
-                  render: (r) => (r.rate != null ? `${r.rate}%` : "—"),
+                  render: (r) => formatNaira(r.savingsKobo),
                 },
                 {
                   header: "Interest",
                   align: "right",
-                  render: (r) => <b>{formatNaira(r.interestKobo)}</b>,
+                  render: (r) => formatNaira(r.interestKobo),
                 },
                 {
                   header: "Total paid",
                   align: "right",
                   render: (r) => (
-                    <b>{formatNaira(r.contributionsKobo + r.interestKobo)}</b>
+                    <b>
+                      {formatNaira(
+                        r.totalPayoutKobo ?? r.savingsKobo + r.interestKobo,
+                      )}
+                    </b>
                   ),
                 },
                 {
+                  header: "Eligibility",
+                  render: (r) =>
+                    r.eligibility === "Eligible" ? (
+                      <Pill
+                        tone="ok"
+                        icon={<Shield size={12} strokeWidth={2.6} />}
+                      >
+                        Eligible
+                      </Pill>
+                    ) : (
+                      <Pill tone="fail">
+                        {r.forfeitureReason || r.eligibilityLabel || "Forfeited"}
+                      </Pill>
+                    ),
+                },
+                {
                   header: "Payout status",
-                  render: () => <Pill tone="ok">Paid</Pill>,
+                  render: (r) => {
+                    const statusText = r.payoutStatusLabel || r.payoutStatus;
+                    if (!statusText) {
+                      return (
+                        <span className="text-xs font-semibold text-mute">
+                          {r.eligibility === "Forfeited" ? "—" : "Not created"}
+                        </span>
+                      );
+                    }
+                    const lower = (
+                      r.payoutStatus ??
+                      r.payoutStatusLabel ??
+                      ""
+                    ).toLowerCase();
+                    const tone =
+                      lower.startsWith("paid") || lower === "completed"
+                        ? "ok"
+                        : lower.includes("pend") || lower.includes("await")
+                          ? "pending"
+                          : "fail";
+                    return <Pill tone={tone}>{statusText}</Pill>;
+                  },
                 },
               ]}
             />
-          </Card>
+          </div>
         </div>
       </>
     );
@@ -871,6 +1134,7 @@ export function InterestWorkflowPage() {
   const stepDone = (step: number) => step <= w.done;
   const batchCreated =
     payoutBatchCreated ||
+    Boolean(createdBatchId) ||
     Boolean(w.batchId) ||
     w.done >= 6 ||
     w.status === "Paid out";
@@ -879,7 +1143,16 @@ export function InterestWorkflowPage() {
     w.rateMode === "Contribution ranges"
       ? (w.bands ?? []).length > 0
       : w.rate != null;
-  const isMaker = w.maker === adminName;
+  const normalizedAdminName = adminName.trim().toLowerCase();
+  const makerIds = [w.createdBy?.id, w.submittedBy?.id].filter(
+    (id): id is string => Boolean(id && id.trim()),
+  );
+  const makerNames = [w.maker, w.createdBy?.name, w.submittedBy?.name]
+    .filter((name): name is string => Boolean(name && name.trim()))
+    .map((name) => name.trim().toLowerCase());
+  const isMaker =
+    Boolean(admin?.id && makerIds.includes(admin.id)) ||
+    makerNames.includes(normalizedAdminName);
   /** ADM-16/17: a different Super Admin checks. Makers never check their own request. */
   const canCheck = isSuper && !isMaker;
 
@@ -1646,10 +1919,7 @@ export function InterestWorkflowPage() {
                 <div className="flex flex-col items-center gap-2 px-4 py-9 text-center text-mute">
                   {busy ? (
                     <>
-                      <LoaderCircle
-                        className="animate-spin text-brand"
-                        size={28}
-                      />
+                      <LoadingSpinner size="md" />
                       <b className="text-ink">
                         Calculating interest for{" "}
                         {(members.length || w.eligible).toLocaleString()}{" "}
@@ -1910,8 +2180,8 @@ export function InterestWorkflowPage() {
               </>
             ) : (
               <Banner tone="neutral">
-                Only a different Super Admin can approve.{" "}
-                {isSuper ? "" : "Switch role from the header in demo mode."}
+                Only a different Super Admin can approve or return this
+                configuration.
               </Banner>
             )}
           </Card>
@@ -1926,35 +2196,68 @@ export function InterestWorkflowPage() {
                   Create the year-end payout batch for December {w.year}. Each
                   member’s savings plus approved interest is listed for review.
                 </p>
-                {w.status === "Approved" && (
+                {w.status === "Approved" ? (
                   <Button
                     size="md"
                     disabled={busy}
                     onClick={() =>
                       run(
-                        () =>
-                          repos.admin.createInterestPayouts(activeId),
-                        () => {
+                        () => repos.admin.createInterestPayouts(activeId),
+                        (res) => {
+                          const batch = res as {
+                            id?: string;
+                            batchCode?: string;
+                          } | null;
+                          const realId =
+                            batch?.batchCode ||
+                            (batch?.id && batch.id !== String(activeId)
+                              ? batch.id
+                              : null);
+                          if (realId) setCreatedBatchId(realId);
                           setPayoutBatchCreated(true);
-                          setStage(7);
+                          setW((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  done: Math.max(prev.done, 6),
+                                  ...(realId ? { batchId: realId } : {}),
+                                }
+                              : prev,
+                          );
                         },
                         "Payout batch created.",
+                        { reloadAfter: false },
                       )
                     }
                   >
                     Create payout batch
                   </Button>
+                ) : (
+                  <Banner tone="neutral">
+                    Approve the interest configuration first (stage 5) before
+                    creating the payout batch.
+                  </Banner>
                 )}
               </>
             ) : (
               <>
                 <Banner tone="info" icon={<Check size={20} />}>
-                  Payout batch <b>{payoutBatchId}</b> created and sent for
-                  approval.
+                  Payout batch{" "}
+                  {payoutBatchId ? <b>{payoutBatchId}</b> : "for this year"}{" "}
+                  created and sent for approval.
                 </Banner>
-                <ButtonLink to={payoutBatchPath} size="md">
-                  Open payout batch
-                </ButtonLink>
+                <div className="flex flex-wrap gap-2.5">
+                  <ButtonLink to={payoutBatchPath} size="md">
+                    Open payout batch
+                  </ButtonLink>
+                  <Button
+                    size="md"
+                    variant="outline"
+                    onClick={() => setStage(7)}
+                  >
+                    Continue to notification
+                  </Button>
+                </div>
               </>
             )}
           </Card>

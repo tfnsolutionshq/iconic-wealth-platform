@@ -23,6 +23,7 @@ import {
   Chips,
   DataTable,
   EmptyState,
+  LoadingScreen,
   Modal,
   OpenDecisionTag,
   Pill,
@@ -281,16 +282,7 @@ export function SettingsPage() {
               ))}
             </div>
             {rolesLoading ? (
-              <Card
-                role="status"
-                aria-live="polite"
-                className="flex min-h-48 items-center justify-center gap-2"
-              >
-                <LoaderCircle className="animate-spin text-brand" size={18} />
-                <p className="text-sm font-semibold text-mute">
-                  Loading roles and permissions…
-                </p>
-              </Card>
+              <LoadingScreen label="Loading roles and permissions…" />
             ) : (
               <div className="max-w-full overflow-x-auto rounded-2xl border border-line bg-white [-webkit-overflow-scrolling:touch]">
                 <table className="w-full min-w-140 border-collapse text-sm">
@@ -530,12 +522,7 @@ function PlatformTab({
   };
 
   if (loading)
-    return (
-      <div className="flex min-h-40 items-center justify-center gap-2 rounded-card bg-white p-6 text-sm font-semibold text-mute">
-        <LoaderCircle className="animate-spin text-brand" size={18} />
-        Loading platform settings…
-      </div>
-    );
+    return <LoadingScreen label="Loading platform settings…" />;
   if (loadError)
     return (
       <Banner tone="fail">Could not load platform settings: {loadError}</Banner>
@@ -567,7 +554,7 @@ function PlatformTab({
           value={cutoff}
           disabled={!sup}
           hint="Approved after this month → savings start next January"
-          options={MONTHS.slice(0, 11).map((m, i) => ({
+          options={MONTHS.slice(0, 12).map((m, i) => ({
             value: String(i),
             label: m,
           }))}
@@ -588,7 +575,9 @@ function PlatformTab({
           hint="Fixed by policy; request a rule change to revisit it"
         />
         {!sup && (
-          <Banner tone="neutral">Switch to a Super Admin to edit.</Banner>
+          <Banner tone="neutral">
+            Only a Super Admin can edit these settings.
+          </Banner>
         )}
         {sup && (
           <div>
@@ -793,12 +782,7 @@ function AdminsTab({
   };
 
   if (loading)
-    return (
-      <div className="flex min-h-40 items-center justify-center gap-2 rounded-card bg-white p-6 text-sm font-semibold text-mute">
-        <LoaderCircle className="animate-spin text-brand" size={18} />
-        Loading admin users…
-      </div>
-    );
+    return <LoadingScreen label="Loading admin users…" />;
   if (loadError)
     return <Banner tone="fail">Could not load admin users: {loadError}</Banner>;
 
@@ -987,12 +971,7 @@ function NotificationsTab({
       <Banner tone="fail">Could not load notification settings: {error}</Banner>
     );
   if (!s)
-    return (
-      <div className="flex min-h-40 items-center justify-center gap-2 rounded-card bg-white p-6 text-sm font-semibold text-mute">
-        <LoaderCircle className="animate-spin text-brand" size={18} />
-        Loading notification settings…
-      </div>
-    );
+    return <LoadingScreen label="Loading notification settings…" />;
   const visibleChannels = s.channels.filter((c) => c !== "SMS");
 
   return (
@@ -1038,7 +1017,7 @@ function NotificationsTab({
         </Button>
         {!sup && (
           <p className="text-sm font-semibold text-mute">
-            Switch to Super Admin to edit.
+            Only a Super Admin can edit these settings.
           </p>
         )}
         <OpenDecisionTag code="OD-20">Notification channels</OpenDecisionTag>
@@ -1146,12 +1125,7 @@ function RuleChangeRequestsTab({ toast }: { toast: (m: string) => void }) {
       <Banner tone="fail">Could not load rule change requests: {error}</Banner>
     );
   if (loading)
-    return (
-      <div className="flex min-h-40 items-center justify-center gap-2 rounded-card bg-white p-6 text-sm font-semibold text-mute">
-        <LoaderCircle className="animate-spin text-brand" size={18} />
-        Loading rule change requests…
-      </div>
-    );
+    return <LoadingScreen label="Loading rule change requests…" />;
 
   return (
     <>

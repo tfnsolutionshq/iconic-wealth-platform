@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { MemberListRow } from "@/domain/entities";
 import { ValidationError } from "@/domain/errors";
+import { formatReferrer } from "@/domain/rules";
 import type {
   ApiMemberStatus,
   MemberQuery,
@@ -27,6 +28,7 @@ import {
   Card,
   Chips,
   DataTable,
+  LoadingScreen,
   Modal,
   Pill,
   SelectField,
@@ -40,6 +42,7 @@ import {
   isPhone,
   isStrongPassword,
   MIN_AGE,
+  MONTHS,
   MONTHS_SHORT,
   NG_STATES,
   REFERRAL_OPTION,
@@ -356,7 +359,9 @@ export function MembersPage() {
   const firstRow =
     meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
   const lastRow = meta.total === 0 ? 0 : firstRow + rows.length - 1;
-  const currentMonthShort = MONTHS_SHORT[new Date().getMonth()];
+  const currentMonthIdx = new Date().getMonth();
+  const currentMonthName = MONTHS[currentMonthIdx] ?? "Current month";
+  const currentMonthShort = MONTHS_SHORT[currentMonthIdx];
   const tabs: { value: MemberPill; label: string }[] = [
     { value: "All", label: `All${counts ? " " + counts.All : ""}` },
     ...PILL_STATUSES.map((status) => {
@@ -536,14 +541,7 @@ export function MembersPage() {
           </Card>
         )}
         {loading ? (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex min-h-48 items-center justify-center gap-2"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">Loading members…</p>
-          </Card>
+          <LoadingScreen label="Loading members…" />
         ) : (
           <DataTable<MemberListRow>
             rows={rows}
@@ -555,7 +553,9 @@ export function MembersPage() {
               render: (r) => (
                 <span className="flex flex-col">
                   <b>{r.name}</b>
-                  <span className="font-mono text-xs text-mute">{r.id}</span>
+                  <span className="font-mono text-xs text-mute">
+                    {r.memberCode ?? r.id}
+                  </span>
                 </span>
               ),
             },
@@ -591,7 +591,7 @@ export function MembersPage() {
                 ),
             },
             {
-              header: "September",
+              header: currentMonthName,
               render: (r) =>
                 r.currentMonthStatus === undefined ? (
                   <span className="text-mute">—</span>
@@ -617,20 +617,19 @@ export function MembersPage() {
             {
               header: "Referred by",
               render: (r) => (
-                <span className="text-mute">{r.referredBy ?? "—"}</span>
+                <span className="text-mute">{formatReferrer(r.referredBy) ?? "—"}</span>
               ),
             },
             ]}
           />
         )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[13px] font-semibold text-mute">
-            {loading
-              ? "Loading members…"
-              : meta.total === 0
+        {!loading && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-[13px] font-semibold text-mute">
+              {meta.total === 0
                 ? "No members match these filters"
                 : `Showing ${firstRow}–${lastRow} of ${meta.total} members`}
-          </p>
+            </p>
           {meta.last_page > 1 && (
             <div className="flex items-center gap-2">
               <Button
@@ -668,7 +667,8 @@ export function MembersPage() {
               </Button>
             </div>
           )}
-        </div>
+          </div>
+        )}
       </div>
 
       <Modal

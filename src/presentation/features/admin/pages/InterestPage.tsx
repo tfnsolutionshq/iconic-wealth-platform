@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { LoaderCircle, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import type { InterestWorkflow, InterestYearSummary } from "@/domain/entities";
 import {
   formatNaira,
@@ -8,7 +8,7 @@ import {
   interestWizardProgress,
 } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
-import { Button, Card, DataTable, Modal, Pill } from "../../../design-system";
+import { Button, Card, DataTable, LoadingScreen, Modal, Pill } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { paths } from "../../../routes/paths";
 
@@ -86,8 +86,13 @@ export function InterestPage() {
           : [...data, currentYearPlaceholder()];
         setYears(rows);
         const target = rows.find((y) => y.year === CURRENT_YEAR);
+        if (!target?.id) {
+          setWorkflow(null);
+          setDone(0);
+          return;
+        }
         return repos.admin
-          .getInterest(target?.id ?? CURRENT_YEAR)
+          .getInterest(target.id)
           .then(
             ({ workflow: currentWorkflow }) => {
               if (!live) return;
@@ -114,7 +119,13 @@ export function InterestPage() {
     };
   }, [repos]);
 
-  const configId = (y: InterestYearSummary) => y.id ?? y.year;
+  const configId = (y: InterestYearSummary) => {
+    const status = statusOf(y);
+    if (y.year !== CURRENT_YEAR || status === "Paid out") {
+      return y.year;
+    }
+    return y.id ?? y.year;
+  };
 
   /**
    * The list endpoint can lag behind the workflow endpoint. For the current
@@ -139,8 +150,9 @@ export function InterestPage() {
   };
 
   const cta = (y: InterestYearSummary) => {
-    if (y.year !== CURRENT_YEAR) return "View";
-    return statusOf(y) === "Not started" ? "Start configuration" : "Continue";
+    const status = statusOf(y);
+    if (y.year !== CURRENT_YEAR || status === "Paid out") return "View";
+    return status === "Not started" ? "Start configuration" : "Continue";
   };
 
   const newConfig = async () => {
@@ -195,16 +207,7 @@ export function InterestPage() {
         </Card>
 
         {loading ? (
-          <Card
-            role="status"
-            aria-live="polite"
-            className="flex min-h-48 items-center justify-center gap-2"
-          >
-            <LoaderCircle className="animate-spin text-brand" size={18} />
-            <p className="text-sm font-semibold text-mute">
-              Loading interest configurations…
-            </p>
-          </Card>
+          <LoadingScreen label="Loading interest configurations…" />
         ) : (
           <DataTable<InterestRow>
             padding="relaxed"

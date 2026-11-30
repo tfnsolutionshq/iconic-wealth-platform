@@ -483,6 +483,12 @@ export interface PayoutBatchQuery {
 /** Raw member status returned by GET /admin/members, and accepted by its `status` filter. */
 export type ApiMemberStatus = MemberAccountStatus;
 
+export interface ApiMemberReferrer {
+  id?: string | null;
+  member_id?: string | null;
+  full_name?: string | null;
+}
+
 export interface ApiMember {
   id: string;
   member_id: string;
@@ -496,7 +502,7 @@ export interface ApiMember {
   state_of_residence: string | null;
   residential_address: string | null;
   how_heard_about_us: string | null;
-  referred_by: string | null;
+  referred_by: string | ApiMemberReferrer | null;
   next_of_kin: {
     name: string | null;
     relationship: string | null;
@@ -511,6 +517,108 @@ export interface ApiMember {
   suspension_reason: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface ApiMemberDetail extends ApiMember {
+  joined_at?: string | null;
+  age?: number | null;
+  payout_account?: {
+    bank_name?: string | null;
+    account_number_masked?: string | null;
+    account_number_last_four?: string | null;
+    account_name?: string | null;
+  } | null;
+  savings_year?: {
+    year: number;
+    interest?: {
+      status?: string | null;
+      label?: string | null;
+      reason?: string | null;
+    } | null;
+    months?: {
+      month: number;
+      month_name: string;
+      status: string;
+      status_label: string;
+      saved_amount: string | number;
+      is_saved: boolean;
+      is_payout_month: boolean;
+    }[];
+    total_saved?: string | number | null;
+    monthly_target?: string | number | null;
+    months_saved?: number | null;
+    total_months?: number | null;
+    current_month?: {
+      month?: number;
+      month_name?: string;
+      status?: string;
+      status_label?: string;
+    } | string | null;
+  } | null;
+  recent_transactions?: {
+    id: string;
+    date: string;
+    covers?: string | null;
+    period?: string | null;
+    amount: string | number;
+    platform_charge?: string | number | null;
+    net_amount?: string | number | null;
+    reference: string;
+    gateway_reference?: string | null;
+    status: string;
+    status_label?: string | null;
+    late?: boolean;
+    failure_reason?: string | null;
+  }[];
+}
+
+export interface ApiInterestYearMemberRow {
+  id: string;
+  memberId: string;
+  memberCode: string;
+  memberName: string;
+  savingsKobo: Kobo;
+  interestKobo: Kobo;
+  totalPayoutKobo: Kobo | null;
+  eligibility: Eligibility;
+  eligibilityLabel: string;
+  forfeitureReason?: string | null;
+  payoutId?: string | null;
+  payoutStatus?: string | null;
+  payoutStatusLabel?: string | null;
+  failureReason?: string | null;
+}
+
+export interface ApiInterestYearDetails {
+  interestConfigId: string;
+  year: number;
+  status: string;
+  statusLabel: string;
+  rateType: "fixed" | "range";
+  rate: number | null;
+  ranges: InterestBand[];
+  proportionalBasis: boolean;
+  eligibleMembers: number;
+  forfeitedMembers: number;
+  eligibleContributionsKobo: Kobo;
+  totalInterestKobo: Kobo;
+  paidOutKobo: Kobo;
+  approval: {
+    preparedBy: string;
+    approvedBy: string;
+    approvedAt: string | null;
+  };
+  payoutBatch: {
+    batchCode: string | null;
+    status: string | null;
+    statusLabel: string | null;
+    membersCount: number;
+    totalPayoutKobo: Kobo;
+    paidCount: number;
+    failedCount: number;
+    pendingCount: number;
+  } | null;
+  members: ApiInterestYearMemberRow[];
 }
 
 export interface ApiMemberPage {
@@ -534,6 +642,27 @@ export interface NewAdminMemberInput {
   nextOfKinPhone: string;
   password: string;
   referredBy?: string | null;
+}
+
+/** Payload accepted by `PATCH /admin/members/:id`. */
+export interface AdminEditMemberInput {
+  reason: string;
+  dob?: string;
+  phone?: string;
+  email?: string;
+  stateOfResidence?: string;
+  residentialAddress?: string;
+  nextOfKinName?: string;
+  nextOfKinPhone?: string;
+  bankCode?: string;
+  accountNumber?: string;
+  monthlyTarget?: number;
+}
+
+/** Payload accepted by `POST /admin/members/:id/credentials`. */
+export interface AdminResetCredentialsInput {
+  action: "resend_invite" | "reset_password";
+  channel: "email" | "sms" | "email_and_sms";
 }
 
 /** The member id/name returned by the API, plus its exact response message. */
@@ -605,10 +734,26 @@ export interface AdminRepository {
     status?: ApiMemberStatus;
     page?: number;
   }): Promise<ApiMemberPage>;
+  /** GET /admin/members/:id */
+  getMemberDetail(id: string): Promise<ApiMemberDetail>;
+  /** PATCH /admin/members/:id */
+  editMember(
+    id: string,
+    input: AdminEditMemberInput,
+  ): Promise<ApiMemberDetail | null>;
+  /** POST /admin/members/:id/credentials */
+  resetMemberCredentials(
+    id: string,
+    input: AdminResetCredentialsInput,
+  ): Promise<string>;
   /** POST /admin/members/:id/approve */
   approveMember(id: string): Promise<ApiMember>;
   /** POST /admin/members/:id/reject */
   rejectMember(id: string, reason: string): Promise<ApiMember>;
+  /** POST /admin/members/:id/suspend with `{ reason }` */
+  suspendMember(id: string, reason: string): Promise<ApiMember | null>;
+  /** POST /admin/members/:id/reinstate with `{ reason }` */
+  reinstateMember(id: string, reason: string): Promise<ApiMember | null>;
   /** ADM-12: approve (opens the member account) or reject (reason required) a registration. */
   decideRegistration(
     id: string,
@@ -633,6 +778,8 @@ export interface AdminRepository {
   getInterest(
     interestConfigId: number | string,
   ): Promise<{ workflow: InterestWorkflow; preview: InterestCalcRow[] }>;
+  /** GET /admin/interest/year/:year */
+  getInterestYearDetails(year: number | string): Promise<ApiInterestYearDetails>;
   createInterestConfig(payload: {
     year: number;
     savings_start: string;
@@ -692,7 +839,7 @@ export interface AdminRepository {
     interestConfigId: number | string,
   ): Promise<PayoutBatch>;
   submitInterest(
-    year: number,
+    interestConfigId: number | string,
     note: string,
     by: string,
   ): Promise<InterestWorkflow>;
@@ -737,6 +884,12 @@ export interface AdminRepository {
     id: string,
     memberId: string,
     opts: { method: string; proof: string; note: string; by: string },
+  ): Promise<PayoutBatch>;
+  /** `POST /admin/interest/{interestConfigId}/payouts/{payoutId}/mark-failed` with `{ failure_reason }`. */
+  markPayoutFailed(
+    id: string,
+    payoutId: string,
+    opts: { reason: string; by: string },
   ): Promise<PayoutBatch>;
   /**
    * ADM-21: `GET /admin/reports?year=…&month=…&eligibility=…`. The response
@@ -787,6 +940,7 @@ export interface AdminRepository {
   setAdminStatus(
     id: string,
     status: AdminListItem["status"],
+    reason?: string,
   ): Promise<AdminListItem>;
   /** ADM-27: member notification preferences matrix. */
   getNotifications(): Promise<NotificationSettings>;

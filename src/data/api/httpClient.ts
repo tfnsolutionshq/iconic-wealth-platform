@@ -32,6 +32,18 @@ function normalizeErrors(errors: unknown): Record<string, string[]> {
   return out;
 }
 
+function resolveErrorMessage(
+  rawMessage: string | undefined,
+  normalizedErrors: Record<string, string[]>,
+  fallback: string,
+): string {
+  const firstFieldErrors = Object.values(normalizedErrors).flat().filter(Boolean);
+  if (firstFieldErrors.length > 0) {
+    return firstFieldErrors.join(" ");
+  }
+  return rawMessage || fallback;
+}
+
 function fallbackMessage(status: number): string {
   if (status === 401) return "Your session has expired. Please log in again.";
   if (status >= 500)
@@ -97,10 +109,15 @@ export class HttpClient {
         | Partial<ApiEnvelope<unknown>>
         | null
         | undefined;
+      const errors = normalizeErrors(envelope?.errors);
       throw new ApiError(
-        envelope?.message || fallbackMessage(res.status),
+        resolveErrorMessage(
+          envelope?.message,
+          errors,
+          fallbackMessage(res.status),
+        ),
         res.status,
-        normalizeErrors(envelope?.errors),
+        errors,
         payload,
       );
     }
@@ -112,10 +129,15 @@ export class HttpClient {
       (payload as { success?: unknown }).success === false
     ) {
       const envelope = payload as ApiEnvelope<unknown>;
+      const errors = normalizeErrors(envelope.errors);
       throw new ApiError(
-        envelope.message || "The request could not be completed.",
+        resolveErrorMessage(
+          envelope.message,
+          errors,
+          "The request could not be completed.",
+        ),
         res.status,
-        normalizeErrors(envelope.errors),
+        errors,
         payload,
       );
     }

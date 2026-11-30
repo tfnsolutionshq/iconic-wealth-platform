@@ -60,10 +60,38 @@ export function validateDetails(d: RegistrationDetails, today: Date): FieldError
   return e;
 }
 
-/** Password rules used by the "Create your password" modal. */
+  /** Password rules used by the "Create your password" modal. */
 export const PASSWORD_RULES: { label: string; test: (p: string) => boolean }[] = [
   { label: 'At least 8 characters', test: p => p.length >= 8 },
   { label: 'Upper and lower case letters', test: p => /[A-Z]/.test(p) && /[a-z]/.test(p) },
   { label: 'At least one number', test: p => /\d/.test(p) },
 ];
 export const isStrongPassword = (p: string) => PASSWORD_RULES.every(r => r.test(p));
+
+/**
+ * Formats a `referred_by` value from the API or domain state into a display string.
+ * Supports plain strings, `{ id, member_id, full_name }` referrer objects, or nullish values.
+ */
+export function formatReferrer(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+  const rec = value as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : '');
+  const fullName =
+    str(rec.full_name) ||
+    str(rec.fullName) ||
+    str(rec.name) ||
+    [str(rec.first_name ?? rec.firstName), str(rec.last_name ?? rec.lastName)]
+      .filter(Boolean)
+      .join(' ');
+  const code = str(rec.member_id) || str(rec.memberId);
+  if (fullName && code) return `${fullName} (${code})`;
+  if (fullName) return fullName;
+  if (code) return code;
+  return str(rec.id) || undefined;
+}

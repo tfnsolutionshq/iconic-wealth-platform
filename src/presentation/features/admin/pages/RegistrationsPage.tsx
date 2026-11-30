@@ -4,11 +4,11 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  LoaderCircle,
   Search,
   X,
 } from "lucide-react";
 import type { ApiMember, ApiMemberStatus } from "@/domain/repositories";
+import { formatReferrer } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
@@ -17,6 +17,7 @@ import {
   Card,
   Chips,
   EmptyState,
+  LoadingScreen,
   Modal,
   Pill,
 } from "../../../design-system";
@@ -194,16 +195,7 @@ export function RegistrationsPage() {
           <div className="w-full lg:w-60 h-full flex-1 min-h-0 overflow-y-auto">
             <div className="rounded-card border border-line bg-white p-2.5 lg:h-full lg:overflow-y-auto">
               {loading ? (
-                <Card
-                  role="status"
-                  aria-live="polite"
-                  className="flex min-h-48 items-center justify-center gap-2"
-                >
-                  <LoaderCircle className="animate-spin text-brand" size={18} />
-                  <p className="text-sm font-semibold text-mute">
-                    Loading registrations…
-                  </p>
-                </Card>
+                <LoadingScreen label="Loading registrations…" />
               ) : rows.length === 0 ? (
                 <EmptyState icon={<Search size={24} />} title="No results">
                   Try a different search or filter.
@@ -277,7 +269,7 @@ export function RegistrationsPage() {
                   </h2>
                   <p className="text-[13px] font-semibold text-mute">
                     Registered {fmtDateTime(selected.created_at)} · referred by{" "}
-                    {selected.referred_by ?? "—"}
+                    {formatReferrer(selected.referred_by) ?? "—"}
                   </p>
                 </div>
                 <Pill tone={STATUS_TONE[selected.status]}>
@@ -373,7 +365,7 @@ export function RegistrationsPage() {
                 <Banner tone="info" icon={<Check size={20} />}>
                   Approved on {fmtDateTime(selected.approved_at)}.{" "}
                   <Link
-                    to={paths.admin.member(selected.member_id)}
+                    to={paths.admin.member(selected.id || selected.member_id)}
                     className="font-bold text-brand underline underline-offset-2"
                   >
                     View member profile →
