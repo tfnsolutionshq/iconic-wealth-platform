@@ -2357,8 +2357,37 @@ export class HttpAuthRepository implements AuthRepository {
     await this.http.post("/auth/logout");
     this.onToken(null);
   }
-  async requestPasswordReset(identifier: string) {
-    await this.http.post("/auth/password-reset", { identifier });
+  async requestPasswordReset(email: string): Promise<string | void> {
+    const payload = await this.http.post<ApiEnvelope<null> | { message?: string }>(
+      "/auth/forgot-password",
+      { email: email.trim() },
+    );
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
+  }
+  async resetPassword(input: {
+    token: string;
+    email: string;
+    password: string;
+    passwordConfirmation: string;
+  }): Promise<string | void> {
+    const payload = await this.http.post<ApiEnvelope<unknown> | { message?: string }>(
+      "/auth/reset-password",
+      {
+        token: input.token,
+        email: input.email.trim(),
+        password: input.password,
+        password_confirmation: input.passwordConfirmation,
+      },
+    );
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
   }
 }
 
@@ -2543,17 +2572,76 @@ interface ApiBank {
   is_deleted?: boolean;
 }
 
-/** Payout account record returned by POST /payout-account. */
+/** Payout account record returned by GET/POST /payout-account. */
 interface ApiPayoutAccount {
-  bank_code?: string;
-  bank_name?: string;
-  account_number?: string;
-  account_name?: string;
-  verified_at?: string;
+  bank_code?: string | null;
+  bank_name?: string | null;
+  account_number?: string | null;
+  account_number_masked?: string | null;
+  account_number_last_four?: string | null;
+  account_name?: string | null;
+  verified_at?: string | null;
 }
 
 export class HttpPayoutAccountRepository implements PayoutAccountRepository {
   constructor(private readonly http: HttpClient) {}
+  async getPayoutAccount(_id: string): Promise<PayoutAccount | null> {
+    try {
+      const payload = await this.http.get<unknown>("/payout-account");
+      const unwrapped = unwrapData<unknown>(payload);
+      const first = Array.isArray(unwrapped) ? unwrapped[0] : unwrapped;
+      const root = asRecord(first);
+      const nested =
+        root.payout_account ??
+        root.payoutAccount ??
+        root.account ??
+        root.bank_account ??
+        root;
+      const rec = asRecord(nested);
+      const bankObj = asRecord(rec.bank);
+      const bankName =
+        readString(rec.bank_name, rec.bankName, bankObj.name) ?? "";
+      const bankCode =
+        readString(rec.bank_code, rec.bankCode, bankObj.code) ?? "";
+      const rawNumber =
+        readString(
+          rec.account_number,
+          rec.accountNumber,
+          rec.account_number_masked,
+          rec.masked_account_number,
+          rec.account_number_last_four,
+          rec.last_four,
+          rec.last4,
+        ) ?? "";
+      const lastFour =
+        readString(
+          rec.account_number_last_four,
+          rec.last_four,
+          rec.last4,
+        ) ??
+        (rawNumber.replace(/[^\d]/g, "").slice(-4) || rawNumber.slice(-4));
+      const accountName =
+        readString(
+          rec.account_name,
+          rec.accountName,
+          rec.account_holder_name,
+          rec.holder_name,
+        ) ?? "";
+      const verifiedAt = readString(rec.verified_at, rec.verifiedAt);
+
+      if (!bankName && !rawNumber && !lastFour) return null;
+      return {
+        bankCode,
+        bankName: bankName || "Bank account",
+        accountNumber: rawNumber || lastFour,
+        lastFour,
+        accountName,
+        verifiedAt,
+      };
+    } catch {
+      return null;
+    }
+  }
   async listBanks(): Promise<Bank[]> {
     const payload = await this.http.get<ApiEnvelope<ApiBank[]> | ApiBank[]>(
       "/payout-account/banks",
@@ -2579,7 +2667,7 @@ export class HttpPayoutAccountRepository implements PayoutAccountRepository {
       bankName: saved?.bank_name ?? a.bankName,
       accountNumber: saved?.account_number ?? a.accountNumber,
       accountName: saved?.account_name ?? "",
-      verifiedAt: saved?.verified_at,
+      verifiedAt: saved?.verified_at ?? undefined,
     };
   }
   async requestChange(input: {
@@ -2943,13 +3031,54 @@ function mapNotification(n: ApiNotification): MemberNotification {
     tone = "brand";
   }
 
-  let link = n.link || "/member/home";
-  if (!n.link) {
-    if (category === "wallet") link = "/member/wallet";
-    else if (category === "payout") link = "/member/payout";
-    else if (category === "savings" || category === "contribution") {
+  const haystack = `${category} ${event} ${titleLower} ${(n.message ?? n.body ?? "").toLowerCase()}`;
+  const explicitLink =
+    n.link &&
+    n.link !== "/" &&
+    n.link !== "/member" &&
+    n.link !== "/member/home"
+      ? n.link
+      : "";
+
+  let link = explicitLink || "/member";
+  if (!explicitLink) {
+    if (
+      category === "profile" ||
+      haystack.includes("payout account") ||
+      haystack.includes("bank account") ||
+      haystack.includes("account change") ||
+      haystack.includes("profile")
+    ) {
+      link = "/member/profile";
+    } else if (
+      category === "payout" ||
+      category === "interest" ||
+      haystack.includes("interest") ||
+      haystack.includes("payout") ||
+      haystack.includes("disburse")
+    ) {
+      link = "/member/payout";
+    } else if (
+      category === "wallet" ||
+      haystack.includes("wallet") ||
+      haystack.includes("withdraw")
+    ) {
+      link = "/member/wallet";
+    } else if (
+      category === "savings" ||
+      category === "contribution" ||
+      haystack.includes("saving") ||
+      haystack.includes("contribut") ||
+      haystack.includes("catch-up") ||
+      haystack.includes("catch up") ||
+      haystack.includes("target") ||
+      haystack.includes("month") ||
+      haystack.includes("payment")
+    ) {
       link = "/member/savings";
-    } else if (category === "profile") link = "/member/profile";
+    } else if (category === "support" || haystack.includes("support")) {
+      link = "/member/support";
+    }
   }
 
   return {
@@ -4168,9 +4297,6 @@ export class HttpAdminRepository implements AdminRepository {
       }
       if (input.phone !== undefined && input.phone.trim() !== "") {
         body.phone = input.phone.trim();
-      }
-      if (input.email !== undefined && input.email.trim() !== "") {
-        body.email = input.email.trim();
       }
       if (
         input.stateOfResidence !== undefined &&

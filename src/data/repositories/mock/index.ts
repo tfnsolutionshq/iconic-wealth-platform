@@ -220,6 +220,11 @@ export class MockAuthRepository implements AuthRepository {
   }
   async requestPasswordReset() {
     await delay(null);
+    return "If the email is registered, a password reset link has been sent.";
+  }
+  async resetPassword() {
+    await delay(null);
+    return "Your password has been reset. You can now log in.";
   }
 }
 
@@ -463,6 +468,9 @@ export class MockTestimonialRepository implements TestimonialRepository {
 
 export class MockPayoutAccountRepository implements PayoutAccountRepository {
   constructor(private readonly clock: Clock) {}
+  async getPayoutAccount(id: string) {
+    return delay(memberOf(id).payoutAccount ?? null, 60);
+  }
   async listBanks() {
     return delay(banks, 80);
   }

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Navigate, NavLink, Outlet } from "react-router-dom";
 import {
   Bell,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type { Member } from "@/domain/entities";
 import { useAuth } from "../contexts/AuthContext";
+import { useServices } from "../contexts/ServicesContext";
 import { ContributionDraftProvider } from "../contexts/ContributionDraftContext";
 import {
   NotificationProvider,
@@ -38,8 +39,30 @@ const SIDE = [
 ] as const;
 
 export function MemberLayout() {
-  const { session } = useAuth();
+  const { session, updateMember } = useAuth();
+  const { repos } = useServices();
   const [open, setOpen] = useState(false);
+  const hydratedMemberRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (session?.kind !== "member") return;
+    const member = session.member;
+    if (
+      member.payoutAccount ||
+      hydratedMemberRef.current === member.id ||
+      !repos.payout.getPayoutAccount
+    ) {
+      return;
+    }
+    hydratedMemberRef.current = member.id;
+    repos.payout
+      .getPayoutAccount(member.id)
+      .then((acct) => {
+        if (acct) updateMember({ ...member, payoutAccount: acct });
+      })
+      .catch(() => {});
+  }, [session, repos.payout, updateMember]);
+
   if (session?.kind === 'admin') return <Navigate to={paths.admin.home} replace />;
   if (session?.kind !== 'member') return <Navigate to={paths.login} replace />;
   const m = session.member;

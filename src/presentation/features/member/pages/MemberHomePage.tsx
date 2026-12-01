@@ -64,14 +64,28 @@ function parseDate(value: string): Date {
   return value.length === 10 ? new Date(`${value}T12:00:00`) : new Date(value);
 }
 
+const BASE_SAVINGS_YEAR = 2026;
+
 export function MemberHomePage() {
   const { session, updateMember } = useAuth();
-  const { repos } = useServices();
+  const { repos, clock } = useServices();
   const toast = useToast();
   const member = session?.kind === "member" ? session.member : null;
-  const { data, error, reload } = useSavingsDashboard(member);
+  const defaultYear = Math.max(BASE_SAVINGS_YEAR, clock.now().getFullYear());
+  const [selectedYear, setSelectedYear] = useState<number>(defaultYear);
+  const { data, error, reload } = useSavingsDashboard(member, selectedYear);
   const [targetOpen, setTargetOpen] = useState(false);
   const [lockOpen, setLockOpen] = useState(false);
+
+  const maxYear = Math.max(
+    BASE_SAVINGS_YEAR,
+    clock.now().getFullYear(),
+    data?.dashboard.summary.year ?? BASE_SAVINGS_YEAR,
+  );
+  const yearOptions = Array.from(
+    { length: maxYear - BASE_SAVINGS_YEAR + 1 },
+    (_, i) => BASE_SAVINGS_YEAR + i,
+  );
 
   const hasConfirmedPaymentFromData = Boolean(
     data &&
@@ -236,10 +250,22 @@ export function MemberHomePage() {
       <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
         <Card tone="night" className="gap-4 rounded-card p-4.5">
           {/* Header row */}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[13px] font-bold text-white/70">
-              Saved in {summary.year}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-2 text-[13px] font-bold text-white/70">
+              <span>Saved in</span>
+              <select
+                aria-label="Select savings year"
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(Number(e.target.value))}
+                className="cursor-pointer rounded-lg border border-white/20 bg-white/12 px-2.5 py-1 text-xs font-extrabold text-white outline-none transition hover:border-white/40 focus:border-gold"
+              >
+                {yearOptions.map((yr) => (
+                  <option key={yr} value={yr} className="bg-night text-white">
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </label>
             <span
               className={cn(
                 "inline-flex h-6 items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-bold",

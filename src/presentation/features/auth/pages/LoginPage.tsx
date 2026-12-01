@@ -4,16 +4,12 @@ import { Eye, EyeOff, TriangleAlert } from "lucide-react";
 import { ValidationError } from "@/domain/errors";
 import { mapLoginErrors, type LoginErrors } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
-import { useServices } from "../../../contexts/ServicesContext";
-import { useToast } from "../../../contexts/ToastContext";
 import { Button, Logo, TextField } from "../../../design-system";
 import { YearCard } from "../../website/components/HomePageComponents/YearCard";
 import { paths } from "../../../routes/paths";
 
 export function LoginPage() {
   const { login } = useAuth();
-  const { repos } = useServices();
-  const toast = useToast();
   const navigate = useNavigate();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -116,16 +112,16 @@ export function LoginPage() {
               {errorMessage}
             </p>
           )}
-          <button
-            type="button"
-            className="self-end text-sm font-bold text-brand"
-            onClick={async () => {
-              await repos.auth.requestPasswordReset(identifier);
-              toast("Password reset link sent to your email.");
-            }}
+          <Link
+            to={
+              identifier.includes("@")
+                ? `${paths.forgotPassword}?email=${encodeURIComponent(identifier.trim())}`
+                : paths.forgotPassword
+            }
+            className="self-end text-sm font-bold text-brand hover:underline"
           >
             Forgot password?
-          </button>
+          </Link>
           <Button full type="submit" disabled={busy}>
             {busy ? "Logging in…" : "Log in"}
           </Button>

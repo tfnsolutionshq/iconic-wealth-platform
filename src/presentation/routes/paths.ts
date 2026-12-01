@@ -10,6 +10,8 @@ export const paths = {
   contact: "/contact",
   sitemap: "/sitemap",
   login: "/login",
+  forgotPassword: "/forgot-password",
+  resetPassword: "/reset-password",
   pending: "/login/pending",
   register: "/register",
   registerDone: "/register/done",
@@ -35,6 +37,7 @@ export const paths = {
     registrations: "/admin/registrations",
     savings: "/admin/savings",
     transactions: "/admin/transactions",
+    wallets: "/admin/wallets",
     interest: "/admin/interest",
     interestConfig: (interestConfigId: number | string) =>
       `/admin/interest/${interestConfigId}`,

@@ -17,6 +17,7 @@ import {
   PiggyBank,
   Settings,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import type { AdminRole } from "@/domain/entities";
@@ -34,6 +35,7 @@ const GROUPS = [
       [Check, "Registrations", paths.admin.registrations],
       [PiggyBank, "Savings", paths.admin.savings],
       [List, "Transactions", paths.admin.transactions],
+      [Wallet, "Wallet", paths.admin.wallets],
     ],
   ],
   [

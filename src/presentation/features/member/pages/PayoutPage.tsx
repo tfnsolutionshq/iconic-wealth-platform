@@ -1,12 +1,11 @@
 import { Link } from "react-router-dom";
-import { Check, ChevronLeft, Landmark, Lock, Shield, X } from "lucide-react";
+import { Check, ChevronLeft, Lock, Shield, Wallet, X } from "lucide-react";
 import { formatNaira, formatShortDate } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useSavingsDashboard } from "../../../hooks/useSavingsDashboard";
 import {
   Banner,
   Button,
-  ButtonLink,
   Card,
   KeyValue,
   LoadingScreen,
@@ -21,7 +20,7 @@ function parseDate(value: string): Date {
   return value.length === 10 ? new Date(`${value}T12:00:00`) : new Date(value);
 }
 
-/** MEM-17: where the payout is, eligibility, payout account and date. Withdrawals open on payout day only. */
+/** MEM-17: where the payout is, eligibility, wallet payout destination and date. */
 export function PayoutPage() {
   const { session } = useAuth();
   const member = session?.kind === "member" ? session.member : null;
@@ -131,16 +130,7 @@ export function PayoutPage() {
             </Pill>
           )}
         </div>
-        <KeyValue
-          label="Paid to"
-          value={
-            member.payoutAccount
-              ? `${member.payoutAccount.bankName} •••• ${member.payoutAccount.accountNumber.slice(-4)}`
-              : member.isProfileComplete
-                ? "Verified payout account"
-                : "Not set"
-          }
-        />
+        <KeyValue label="Paid to" value="Iconic Wealth Hub wallet" />
         <KeyValue
           label="Payout day"
           value={`On or before ${formatShortDate(payout)}`}
@@ -155,8 +145,9 @@ export function PayoutPage() {
       )}
 
       <Banner tone="neutral" icon={<Lock size={20} />}>
-        You can only withdraw on payout day. Until then, your savings stay with
-        Iconic Wealth Hub.
+        On payout day, your savings and interest are credited directly to your
+        Iconic Wealth Hub wallet. From there, you can withdraw to your personal
+        bank account anytime.
       </Banner>
 
       {past.length > 0 && (
@@ -168,63 +159,28 @@ export function PayoutPage() {
         </Card>
       )}
 
-      <Card
-        tone="soft"
-        className="flex flex-col gap-2.5 border-2 border-dashed border-gold bg-[#fffaf0]"
-      >
-        <b className="text-sm">Demo · jump ahead to payout day</b>
-        <ButtonLink
-          to={paths.member.payoutDay}
-          variant="gold"
-          size="md"
-          full
-        >
-          Preview payout day
-        </ButtonLink>
+      <Card className="flex items-center gap-3">
+        <span className="flex size-10.5 items-center justify-center rounded-input bg-soft">
+          <Wallet size={20} />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <b>Iconic Wealth Hub wallet</b>
+          <span className="text-[13px] font-semibold text-mute">
+            Your year-end payout goes to your wallet by default. Withdraw to
+            your personal bank account anytime from{" "}
+            <Link
+              to={paths.member.wallet}
+              className="font-bold text-brand hover:underline"
+            >
+              Wallet
+            </Link>
+            .
+          </span>
+        </span>
+        <Pill tone="ok" icon={<Check size={12} />}>
+          Default
+        </Pill>
       </Card>
-
-      {member.payoutAccount ? (
-        <Card className="flex items-center gap-3">
-          <span className="flex size-10.5 items-center justify-center rounded-input bg-soft">
-            <Landmark size={20} />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <b>
-              {member.payoutAccount.bankName} ••••{" "}
-              {member.payoutAccount.accountNumber.slice(-4)}
-            </b>
-            <span className="text-[13px] font-semibold text-mute">
-              {member.payoutAccount.accountName}
-            </span>
-          </span>
-          <Pill tone="ok" icon={<Check size={12} />}>
-            Verified
-          </Pill>
-        </Card>
-      ) : member.isProfileComplete ? (
-        <Card className="flex items-center gap-3">
-          <span className="flex size-10.5 items-center justify-center rounded-input bg-soft">
-            <Landmark size={20} />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <b>Payout account on file</b>
-            <span className="text-[13px] font-semibold text-mute">
-              Your verified bank account will receive your year-end payout.
-            </span>
-          </span>
-          <Pill tone="ok" icon={<Check size={12} />}>
-            Verified
-          </Pill>
-        </Card>
-      ) : (
-        <Banner tone="warn" icon={<Landmark size={20} />}>
-          No payout account yet.{" "}
-          <Link to={paths.member.profile} className="font-bold text-brand">
-            Set one up in your profile
-          </Link>{" "}
-          so payout day isn’t delayed.
-        </Banner>
-      )}
     </div>
   );
 }

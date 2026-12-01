@@ -64,6 +64,52 @@ function fmtShortDate(iso: string): string {
   return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]}`;
 }
 
+function resolveNotificationLink(n: MemberNotification): string {
+  const rawLink = (n.link ?? "").trim();
+  if (
+    rawLink &&
+    rawLink !== "/" &&
+    rawLink !== "/member" &&
+    rawLink !== "/member/home"
+  ) {
+    return rawLink;
+  }
+  const haystack = `${n.category ?? ""} ${n.event ?? ""} ${n.title ?? ""} ${n.body ?? ""}`.toLowerCase();
+  if (
+    haystack.includes("payout account") ||
+    haystack.includes("bank account") ||
+    haystack.includes("account change") ||
+    haystack.includes("profile")
+  ) {
+    return paths.member.profile;
+  }
+  if (
+    haystack.includes("interest") ||
+    haystack.includes("payout") ||
+    haystack.includes("disburse")
+  ) {
+    return paths.member.payout;
+  }
+  if (haystack.includes("wallet") || haystack.includes("withdraw")) {
+    return paths.member.wallet;
+  }
+  if (
+    haystack.includes("saving") ||
+    haystack.includes("contribut") ||
+    haystack.includes("catch-up") ||
+    haystack.includes("catch up") ||
+    haystack.includes("target") ||
+    haystack.includes("month") ||
+    haystack.includes("payment")
+  ) {
+    return paths.member.savings;
+  }
+  if (haystack.includes("support")) {
+    return paths.member.support;
+  }
+  return paths.member.home;
+}
+
 /** A notification from the server, mapped onto the portal's tile style. */
 function fromServer(n: MemberNotification): Item {
   const event = (n.event ?? "").toLowerCase();
@@ -88,7 +134,7 @@ function fromServer(n: MemberNotification): Item {
     body: n.body,
     date: fmtShortDate(n.createdAt),
     read: n.read,
-    link: n.link || paths.member.home,
+    link: resolveNotificationLink(n),
     tile: TONE_TILE[n.tone],
     icon,
   };

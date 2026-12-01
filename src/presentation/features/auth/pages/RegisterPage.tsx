@@ -15,8 +15,10 @@ import {
 } from "../../../design-system";
 import {
   HEARD_OPTIONS,
+  MIN_AGE,
   NG_STATES,
   REFERRAL_OPTION,
+  ageOn,
   isPhone,
   mapRegistrationErrors,
   validateDetails,
@@ -283,9 +285,14 @@ export function RegisterPage() {
                 onChange={(e) => set("dateOfBirth")(e.target.value)}
                 error={errors.dateOfBirth}
                 hint={
-                  <span className="font-semibold text-pending">
-                    You must be 18 or older.
-                  </span>
+                  !d.dateOfBirth ? (
+                    `You must be ${MIN_AGE} or older.`
+                  ) : ageOn(d.dateOfBirth, clock.now()) < MIN_AGE ? (
+                    <span className="inline-flex items-center gap-1.5 font-bold text-pending">
+                      <TriangleAlert size={15} />
+                      You must be {MIN_AGE} or older.
+                    </span>
+                  ) : undefined
                 }
               />
               <SelectField

@@ -83,6 +83,8 @@ export function ReportsPage() {
   const [status, setStatus] = useState("All");
   const [data, setData] = useState<AdminReports | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   /** Compliance defaults to August; charges defaults to all months. */
   const effectiveMonth = useMemo(() => {
@@ -108,13 +110,22 @@ export function ReportsPage() {
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setError(null);
     repos.admin
       .getReports(query)
       .then((payload) => {
         if (live) setData(payload);
       })
-      .catch((error) => {
-        if (live) toast((error as Error).message);
+      .catch((err) => {
+        if (live) {
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : "Could not load reports. Please check your connection and try again.";
+          setData(null);
+          setError(msg);
+          toast(msg);
+        }
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -122,7 +133,7 @@ export function ReportsPage() {
     return () => {
       live = false;
     };
-  }, [repos, query, toast]);
+  }, [repos, query, toast, attempt]);
 
   const result = data?.reports[kind];
   const statusOptions = REPORT_STATUS_OPTIONS[kind];
@@ -238,8 +249,18 @@ export function ReportsPage() {
             )}
           </div>
 
-          {loading || !result ? (
+          {loading ? (
             <LoadingScreen label="Loading reports…" />
+          ) : error || !result ? (
+            <Card className="mx-auto flex max-w-xl flex-col items-start gap-3 p-6">
+              <b className="text-base text-ink">We couldn’t load reports</b>
+              <p className="text-sm font-semibold text-mute">
+                {error ?? "Something went wrong while fetching report data."}
+              </p>
+              <Button size="md" onClick={() => setAttempt((a) => a + 1)}>
+                Try again
+              </Button>
+            </Card>
           ) : (
             <>
               <DataTable<string[]>

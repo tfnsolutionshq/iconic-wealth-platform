@@ -556,8 +556,7 @@ export function InterestWorkflowPage() {
       maker: details.approval.preparedBy,
       checker: details.approval.approvedBy,
       approvedAt: details.approval.approvedAt ?? undefined,
-      batchId:
-        details.payoutBatch?.batchCode ?? details.payoutBatch?.id ?? undefined,
+      batchId: details.payoutBatch?.batchCode ?? undefined,
       closed: isClosedView,
       stage: 8,
       done: 8,
@@ -899,7 +898,6 @@ export function InterestWorkflowPage() {
   const payoutBatchId =
     createdBatchId ??
     yearDetails?.payoutBatch?.batchCode ??
-    yearDetails?.payoutBatch?.id ??
     w.batchId ??
     null;
   const payoutBatchPath = payoutBatchId

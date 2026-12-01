@@ -68,6 +68,7 @@ export interface PayoutAccount {
   bankCode: string;
   bankName: string;
   accountNumber: string;
+  lastFour?: string;
   accountName: string;
   verifiedAt?: string;
 }

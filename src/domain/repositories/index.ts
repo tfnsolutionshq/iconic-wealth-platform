@@ -61,10 +61,20 @@ import type {
 import type { RegistrationDetails } from "../rules/registration";
 import type { PlatformSettings } from "../rules/savings";
 
+export interface ResetPasswordInput {
+  token: string;
+  email: string;
+  password: string;
+  passwordConfirmation: string;
+}
+
 export interface AuthRepository {
   login(identifier: string, password: string): Promise<LoginResult>;
   logout(): Promise<void>;
-  requestPasswordReset(identifier: string): Promise<void>;
+  /** Sends a password reset email via POST /auth/forgot-password. */
+  requestPasswordReset(email: string): Promise<string | void>;
+  /** Completes password reset via POST /auth/reset-password. */
+  resetPassword?(input: ResetPasswordInput): Promise<string | void>;
 }
 
 export interface NewRegistration extends RegistrationDetails {
@@ -123,6 +133,8 @@ export type ChangeField = "Phone number" | "Email" | "Payout account";
  * even while the rest of the member data remains on mock repositories.
  */
 export interface PayoutAccountRepository {
+  /** Fetches the signed-in member's payout account on file (GET /payout-account). */
+  getPayoutAccount?(id: string): Promise<PayoutAccount | null>;
   /** Banks the member can choose for their payout account (GET /payout-account/banks). */
   listBanks(): Promise<Bank[]>;
   /** Saves the signed-in member's payout account (POST /payout-account). */
@@ -523,7 +535,9 @@ export interface ApiMemberDetail extends ApiMember {
   joined_at?: string | null;
   age?: number | null;
   payout_account?: {
+    bank_code?: string | null;
     bank_name?: string | null;
+    account_number?: string | null;
     account_number_masked?: string | null;
     account_number_last_four?: string | null;
     account_name?: string | null;
