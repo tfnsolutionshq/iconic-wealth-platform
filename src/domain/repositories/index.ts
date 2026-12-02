@@ -686,6 +686,73 @@ export interface CreatedAdminMember {
   message?: string;
 }
 
+export type AdminWalletWithdrawalStatus =
+  | "requested"
+  | "approved"
+  | "processing"
+  | "paid"
+  | "rejected"
+  | "cancelled"
+  | "failed"
+  | "reversed";
+
+export interface AdminWalletWithdrawal {
+  id: string;
+  reference: string;
+  amountKobo: Kobo;
+  status: AdminWalletWithdrawalStatus;
+  statusLabel: string;
+  note?: string | null;
+  memberId: string;
+  memberCode: string;
+  memberName: string;
+  memberEmail?: string | null;
+  bankName: string;
+  bankCode?: string | null;
+  accountNumber: string;
+  accountName: string;
+  nameMatches?: boolean | null;
+  securityHoldUntil?: string | null;
+  needsAttention: boolean;
+  rejectionReason?: string | null;
+  failureReason?: string | null;
+  gatewayReference?: string | null;
+  approvedBy?: string | null;
+  approvedAt?: string | null;
+  releasedBy?: string | null;
+  releasedAt?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+  updatedAt?: string | null;
+}
+
+export interface AdminWalletWithdrawalQuery {
+  status?: string;
+  needsAttention?: boolean;
+  search?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  perPage?: number;
+}
+
+export interface AdminWalletWithdrawalSummary {
+  counts: Record<string, number>;
+  amountsKobo: Record<string, Kobo>;
+}
+
+export interface AdminWalletWithdrawalPage {
+  data: AdminWalletWithdrawal[];
+  meta: PageMeta;
+  summary?: AdminWalletWithdrawalSummary;
+}
+
+export interface AdminPaystackBalance {
+  balanceKobo: Kobo;
+  currency: string;
+  checkedAt?: string | null;
+}
+
 export interface AdminRepository {
   dashboard(year: number): Promise<{
     year: number;
@@ -811,6 +878,28 @@ export interface AdminRepository {
     }[];
     member_ids?: string[];
   }): Promise<InterestWorkflow>;
+  /** `PATCH /admin/interest/:interestConfig` — updates an existing Draft or Returned config. */
+  updateInterestConfig?(
+    interestConfigId: number | string,
+    payload: {
+      savings_start: string;
+      savings_end: string;
+      contribution_close: string;
+      rate: number;
+      rounding: string;
+      applies_to: string;
+      proportional_basis: boolean;
+      rate_type?: "fixed" | "range";
+      ranges?: {
+        from_amount: number | null;
+        to_amount: number | null;
+        rate: number;
+      }[];
+      member_ids?: string[];
+    },
+  ): Promise<InterestWorkflow>;
+  /** `DELETE /admin/interest/:interestConfig` — deletes a Draft config. */
+  deleteInterestConfig?(interestConfigId: number | string): Promise<void>;
   saveInterestPeriod(
     year: number,
     period: { start: string; end: string; close: string },
@@ -905,6 +994,33 @@ export interface AdminRepository {
     payoutId: string,
     opts: { reason: string; by: string },
   ): Promise<PayoutBatch>;
+  /** `GET /admin/paystack/balance` */
+  getPaystackBalance?(): Promise<AdminPaystackBalance>;
+  /** `GET /admin/wallet-withdrawals` */
+  listWalletWithdrawals?(
+    query?: AdminWalletWithdrawalQuery,
+  ): Promise<AdminWalletWithdrawalPage>;
+  /** `GET /admin/wallet-withdrawals/{id}` */
+  getWalletWithdrawal?(id: string): Promise<AdminWalletWithdrawal>;
+  /** `POST /admin/wallet-withdrawals/{id}/approve` (Admin / Finance / Super Admin). */
+  approveWalletWithdrawal?(id: string): Promise<AdminWalletWithdrawal>;
+  /** `POST /admin/wallet-withdrawals/{id}/reject` (Admin / Finance / Super Admin). */
+  rejectWalletWithdrawal?(
+    id: string,
+    reason?: string,
+  ): Promise<AdminWalletWithdrawal>;
+  /** `POST /admin/wallet-withdrawals/{id}/release-code` (Super Admin only, requires password). */
+  requestWalletWithdrawalReleaseCode?(
+    id: string,
+    password: string,
+  ): Promise<{ message: string }>;
+  /** `POST /admin/wallet-withdrawals/{id}/release` (Super Admin only, requires 6-digit emailed code). */
+  releaseWalletWithdrawal?(
+    id: string,
+    code: string,
+  ): Promise<AdminWalletWithdrawal>;
+  /** `POST /admin/wallet-withdrawals/{id}/verify` (Recheck processing transfer with Paystack). */
+  verifyWalletWithdrawal?(id: string): Promise<AdminWalletWithdrawal>;
   /**
    * ADM-21: `GET /admin/reports?year=…&month=…&eligibility=…`. The response
    * carries every report section; the page selects one to render and export.

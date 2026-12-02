@@ -82,6 +82,7 @@ import { ADMIN_REPORT_KEYS, REPORT_HEADERS } from "@/domain/rules/reports";
 import type {
   ActivityPageResult,
   ActivityQuery,
+  AdminPaystackBalance,
   AdminRepository,
   AuthRepository,
   ChangeField,
@@ -115,6 +116,10 @@ import type {
   VerifiedContribution,
   AdminEditMemberInput,
   AdminResetCredentialsInput,
+  AdminWalletWithdrawal,
+  AdminWalletWithdrawalPage,
+  AdminWalletWithdrawalQuery,
+  AdminWalletWithdrawalStatus,
   ApiInterestYearDetails,
   ApiInterestYearMemberRow,
   ApiMember,
@@ -1296,6 +1301,9 @@ function mapInterestYearSummary(raw: unknown): InterestYearSummary {
     ),
     contributionsKobo:
       readApiKobo(money, [
+        "eligible_contributions_kobo",
+        "eligibleContributionsKobo",
+        "eligible_contributions",
         "contributionsKobo",
         "contributions_kobo",
         "total_contributions",
@@ -1643,14 +1651,27 @@ function mapInterestEntriesPayload(
 ): InterestCalculationEntries {
   const data = unwrapData<unknown>(payload);
   const record = asRecord(data);
-  return {
-    summary: mapInterestCalculationSummary(
-      record.summary ?? record.totals ?? data,
-    ),
-    entries: readArray(
-      record.entries ?? record.rows ?? record.preview ?? record.calculations,
-    ).map(mapInterestCalcRow),
-  };
+  const rawEntries = Array.isArray(data)
+    ? data
+    : readArray(
+        record.entries ??
+          record.data ??
+          record.rows ??
+          record.preview ??
+          record.calculations ??
+          record.items ??
+          record.members,
+      );
+  const entries = rawEntries.map(mapInterestCalcRow);
+  const summary = mapInterestCalculationSummary(
+    record.summary ?? record.totals ?? (Array.isArray(data) ? payload : data),
+  );
+  if (!summary.eligibleContributionsKobo && entries.length > 0) {
+    summary.eligibleContributionsKobo = entries
+      .filter((e) => e.eligible)
+      .reduce((sum, e) => sum + e.contributionsKobo, 0);
+  }
+  return { summary, entries };
 }
 
 /** Reads `{ workflow, preview }` from whichever shape the API returns. */
@@ -4527,6 +4548,45 @@ export class HttpAdminRepository implements AdminRepository {
         return mapInterestWorkflow(workflowRaw, payload.year);
       });
   }
+  updateInterestConfig(
+    interestConfigId: number | string,
+    payload: {
+      savings_start: string;
+      savings_end: string;
+      contribution_close: string;
+      rate: number;
+      rounding: string;
+      applies_to: string;
+      proportional_basis: boolean;
+      rate_type?: "fixed" | "range";
+      ranges?: {
+        from_amount: number | null;
+        to_amount: number | null;
+        rate: number;
+      }[];
+      member_ids?: string[];
+    },
+  ) {
+    return this.http
+      .patch<unknown>(
+        `/admin/interest/${encodeURIComponent(String(interestConfigId))}`,
+        payload,
+      )
+      .then((response) => {
+        const data = unwrapData<unknown>(response);
+        const record = asRecord(data);
+        const workflowRaw =
+          record.workflow ?? record.interest ?? record.configuration ?? data;
+        return mapInterestWorkflow(workflowRaw, 0);
+      });
+  }
+  deleteInterestConfig(interestConfigId: number | string) {
+    return this.http
+      .delete<unknown>(
+        `/admin/interest/${encodeURIComponent(String(interestConfigId))}`,
+      )
+      .then(() => undefined);
+  }
   saveInterestPeriod(
     year: number,
     period: { start: string; end: string; close: string },
@@ -4984,6 +5044,298 @@ export class HttpAdminRepository implements AdminRepository {
   currentAdmin(_role: AdminRole) {
     return this.http.get<AdminUser>("/admin/me");
   }
+  async getPaystackBalance(): Promise<AdminPaystackBalance> {
+    const payload = await this.http.get<unknown>("/admin/paystack/balance");
+    const unwrapped = unwrapData<unknown>(payload);
+    const root = asRecord(unwrapped);
+    const list = Array.isArray(unwrapped)
+      ? unwrapped
+      : Array.isArray(root.balances)
+        ? (root.balances as unknown[])
+        : null;
+    const target = list
+      ? asRecord(
+          list.find(
+            (item) =>
+              String(asRecord(item).currency ?? "").toUpperCase() === "NGN",
+          ) ?? list[0],
+        )
+      : root;
+    const balanceKobo =
+      readApiKobo(target, [
+        "balance_kobo",
+        "available_balance_kobo",
+        "balanceKobo",
+        "balance",
+        "available_balance",
+        "amount_kobo",
+        "amount",
+      ]) ??
+      readApiKobo(root, [
+        "balance_kobo",
+        "available_balance_kobo",
+        "balanceKobo",
+        "balance",
+        "available_balance",
+        "amount_kobo",
+        "amount",
+      ]) ??
+      0;
+    return {
+      balanceKobo,
+      currency: readString(target.currency, root.currency) ?? "NGN",
+      checkedAt:
+        readString(
+          target.checked_at,
+          target.updated_at,
+          root.checked_at,
+          root.updated_at,
+        ) ?? null,
+    };
+  }
+  async listWalletWithdrawals(
+    query?: AdminWalletWithdrawalQuery,
+  ): Promise<AdminWalletWithdrawalPage> {
+    const p = new URLSearchParams();
+    if (query?.status) p.set("status", query.status);
+    if (query?.needsAttention) p.set("needs_attention", "1");
+    if (query?.search?.trim()) p.set("search", query.search.trim());
+    if (query?.from) p.set("from", query.from);
+    if (query?.to) p.set("to", query.to);
+    if (query?.page && query.page > 1) p.set("page", String(query.page));
+    if (query?.perPage) p.set("per_page", String(query.perPage));
+    const qs = p.toString();
+    const payload = await this.http.get<unknown>(
+      `/admin/wallet-withdrawals${qs ? `?${qs}` : ""}`,
+    );
+    const rows = readRecordList(payload, [
+      "withdrawals",
+      "wallet_withdrawals",
+      "items",
+    ]).map(mapAdminWalletWithdrawal);
+    const metaRec = asRecord(asRecord(payload).meta);
+    const total = Math.trunc(readNumber(metaRec.total) ?? rows.length);
+    const perPage = Math.trunc(
+      readNumber(metaRec.per_page, metaRec.perPage) ?? query?.perPage ?? 15,
+    );
+    const currentPage = Math.trunc(
+      readNumber(metaRec.current_page, metaRec.currentPage) ?? query?.page ?? 1,
+    );
+    const lastPage = Math.max(
+      1,
+      Math.trunc(
+        readNumber(metaRec.last_page, metaRec.lastPage) ??
+          Math.ceil(total / Math.max(1, perPage)),
+      ),
+    );
+    const countsRec = asRecord(metaRec.counts);
+    const amountsRec = asRecord(metaRec.amounts);
+    const counts: Record<string, number> = {};
+    for (const [k, v] of Object.entries(countsRec)) {
+      const n = readNumber(v);
+      if (n != null) counts[k] = Math.trunc(n);
+    }
+    const amountsKobo: Record<string, Kobo> = {};
+    for (const [k, v] of Object.entries(amountsRec)) {
+      const n = readNumber(v);
+      if (n != null) amountsKobo[k] = koboFromApi(n);
+    }
+    const hasSummary =
+      Object.keys(counts).length > 0 || Object.keys(amountsKobo).length > 0;
+    return {
+      data: rows,
+      meta: {
+        current_page: currentPage,
+        per_page: perPage,
+        last_page: lastPage,
+        total,
+      },
+      ...(hasSummary ? { summary: { counts, amountsKobo } } : {}),
+    };
+  }
+  async getWalletWithdrawal(id: string): Promise<AdminWalletWithdrawal> {
+    const payload = await this.http.get<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}`,
+    );
+    return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async approveWalletWithdrawal(id: string): Promise<AdminWalletWithdrawal> {
+    const payload = await this.http.post<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}/approve`,
+    );
+    return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async rejectWalletWithdrawal(
+    id: string,
+    reason?: string,
+  ): Promise<AdminWalletWithdrawal> {
+    const body = reason?.trim() ? { reason: reason.trim() } : {};
+    const payload = await this.http.post<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}/reject`,
+      body,
+    );
+    return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async requestWalletWithdrawalReleaseCode(
+    id: string,
+    password: string,
+  ): Promise<{ message: string }> {
+    const payload = await this.http.post<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}/release-code`,
+      { password },
+    );
+    const msg =
+      readString(asRecord(payload).message) ??
+      "A 6-digit release code has been emailed to your account.";
+    return { message: msg };
+  }
+  async releaseWalletWithdrawal(
+    id: string,
+    code: string,
+  ): Promise<AdminWalletWithdrawal> {
+    const payload = await this.http.post<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}/release`,
+      { code: code.trim() },
+    );
+    return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async verifyWalletWithdrawal(id: string): Promise<AdminWalletWithdrawal> {
+    const payload = await this.http.post<unknown>(
+      `/admin/wallet-withdrawals/${encodeURIComponent(id)}/verify`,
+    );
+    return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+}
+
+const WITHDRAWAL_STATUS_LABELS: Record<AdminWalletWithdrawalStatus, string> = {
+  requested: "Awaiting review",
+  approved: "Awaiting release",
+  processing: "Processing",
+  paid: "Paid",
+  rejected: "Rejected",
+  cancelled: "Cancelled",
+  failed: "Failed",
+  reversed: "Reversed",
+};
+
+function mapAdminWalletWithdrawal(raw: unknown): AdminWalletWithdrawal {
+  const root = asRecord(raw);
+  const r = asRecord(root.withdrawal ?? root.wallet_withdrawal ?? root);
+  const member = asRecord(r.member ?? r.user);
+  const dest = asRecord(
+    r.destination ?? r.bank_account ?? r.payout_account ?? r,
+  );
+  const statusRaw = (readString(r.status) ?? "requested").toLowerCase();
+  const validStatuses: AdminWalletWithdrawalStatus[] = [
+    "requested",
+    "approved",
+    "processing",
+    "paid",
+    "rejected",
+    "cancelled",
+    "failed",
+    "reversed",
+  ];
+  const status: AdminWalletWithdrawalStatus = validStatuses.includes(
+    statusRaw as AdminWalletWithdrawalStatus,
+  )
+    ? (statusRaw as AdminWalletWithdrawalStatus)
+    : "requested";
+
+  const memberName =
+    readPersonName(member) ||
+    readString(r.member_name, r.memberName) ||
+    "Member";
+  const bankName =
+    readString(
+      dest.bank_name,
+      dest.bankName,
+      dest.bank,
+      r.bank_name,
+      r.bankName,
+    ) ?? "—";
+  const accountNumber =
+    readString(
+      dest.account_number,
+      dest.accountNumber,
+      dest.account_number_masked,
+      dest.masked_account_number,
+      dest.account_number_last_four,
+      r.account_number,
+      r.account_number_masked,
+    ) ?? "—";
+  const accountName =
+    readString(
+      dest.account_name,
+      dest.accountName,
+      r.account_name,
+      r.accountName,
+    ) ?? "—";
+
+  const amountNaira = readNumber(r.amount);
+  const amountKobo =
+    r.amount_kobo !== undefined
+      ? Math.round(Number(r.amount_kobo) || 0)
+      : amountNaira !== undefined
+        ? naira(amountNaira)
+        : koboFromApi(readString(r.amount));
+
+  return {
+    id: readString(r.id, r.reference) ?? "",
+    reference: readString(r.reference, r.id) ?? "",
+    amountKobo,
+    status,
+    statusLabel:
+      readString(r.status_label, r.statusLabel) ??
+      WITHDRAWAL_STATUS_LABELS[status],
+    note: readString(r.note) ?? null,
+    memberId: readString(member.id, r.member_id, r.user_id) ?? "",
+    memberCode:
+      readString(member.member_id, member.memberCode, r.member_code) ?? "",
+    memberName,
+    memberEmail: readString(member.email, r.member_email) ?? null,
+    bankName,
+    bankCode: readString(dest.bank_code, dest.bankCode, r.bank_code) ?? null,
+    accountNumber,
+    accountName,
+    nameMatches:
+      typeof r.name_matches === "boolean"
+        ? r.name_matches
+        : typeof dest.name_matches === "boolean"
+          ? dest.name_matches
+          : null,
+    securityHoldUntil:
+      readString(
+        r.security_hold_until,
+        member.security_hold_until,
+        r.securityHoldUntil,
+      ) ?? null,
+    needsAttention: Boolean(r.needs_attention ?? r.needsAttention),
+    rejectionReason:
+      readString(r.rejection_reason, r.rejectionReason, r.reason) ?? null,
+    failureReason: readString(r.failure_reason, r.failureReason) ?? null,
+    gatewayReference:
+      readString(
+        r.gateway_reference,
+        r.transfer_reference,
+        r.paystack_reference,
+      ) ?? null,
+    approvedBy:
+      readPersonName(r.approved_by ?? r.approver) ??
+      readString(r.approved_by_name) ??
+      null,
+    approvedAt: readString(r.approved_at, r.approvedAt) ?? null,
+    releasedBy:
+      readPersonName(r.released_by ?? r.releaser) ??
+      readString(r.released_by_name) ??
+      null,
+    releasedAt: readString(r.released_at, r.releasedAt) ?? null,
+    paidAt: readString(r.paid_at, r.paidAt, r.completed_at) ?? null,
+    createdAt:
+      readString(r.created_at, r.requested_at, r.createdAt) ??
+      new Date().toISOString(),
+    updatedAt: readString(r.updated_at, r.updatedAt) ?? null,
+  };
 }
 
 interface ApiWalletSummary {

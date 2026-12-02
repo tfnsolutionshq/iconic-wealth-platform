@@ -1,17 +1,36 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowDownLeft,
+  AlertTriangle,
   ArrowUpRight,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Download,
+  Eye,
+  EyeOff,
+  KeyRound,
   Landmark,
+  LoaderCircle,
+  Lock,
   Plus,
+  RefreshCw,
   Search,
+  ShieldAlert,
+  ShieldCheck,
   Wallet,
   X,
 } from "lucide-react";
+import type {
+  AdminWalletWithdrawal,
+  AdminWalletWithdrawalStatus,
+  AdminWalletWithdrawalSummary,
+  PageMeta,
+} from "@/domain/repositories";
+import { ApiError } from "@/data/api/httpClient";
 import { formatNaira, naira } from "@/domain/rules";
+import { useAuth } from "../../../contexts/AuthContext";
+import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
   Banner,
@@ -20,6 +39,7 @@ import {
   DataTable,
   KeyValue,
   Kpi,
+  LoadingScreen,
   Modal,
   Pill,
   SelectField,
@@ -29,44 +49,17 @@ import {
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { downloadCsv } from "../../../utils/csv";
 
-type MainSection = "withdrawals" | "ledger";
-type WithdrawalStatus = "Pending" | "Paid" | "Rejected";
-type WithdrawalFilter = "All" | WithdrawalStatus;
-type LedgerTab =
-  | "All"
-  | "Funding"
-  | "Member withdrawal"
-  | "Admin withdrawal"
-  | "Disbursement";
-type TxStatus = "Successful" | "Pending" | "Failed";
-
-interface MemberWithdrawalRequest {
-  id: string;
-  reference: string;
-  memberId: string;
-  memberName: string;
-  amountKobo: number;
-  bankName: string;
-  accountMasked: string;
-  accountName: string;
-  requestedAt: string;
-  status: WithdrawalStatus;
-  proofRef?: string;
-  rejectionReason?: string;
-}
-
-interface AdminWalletTx {
-  id: string;
-  reference: string;
-  kind: "Funding" | "Member withdrawal" | "Admin withdrawal" | "Disbursement";
-  direction: "Credit" | "Debit";
-  amountKobo: number;
-  channel: string;
-  destination: string;
-  status: TxStatus;
-  createdAt: string;
-  note: string;
-}
+type QueueStatusFilter =
+  | "open"
+  | "requested"
+  | "approved"
+  | "processing"
+  | "paid"
+  | "rejected"
+  | "failed"
+  | "reversed"
+  | "cancelled"
+  | "all";
 
 interface AdminBankAccount {
   bankName: string;
@@ -80,126 +73,122 @@ const INITIAL_BANK: AdminBankAccount = {
   accountName: "ICONIC WEALTH HUB COOPERATIVE",
 };
 
-const INITIAL_BALANCE_KOBO = naira(4_850_000);
-
-const INITIAL_MEMBER_WITHDRAWALS: MemberWithdrawalRequest[] = [
-  {
-    id: "mwd-1",
-    reference: "WDR-20261201-001",
-    memberId: "DLRW7G",
-    memberName: "Marycynthia Ezeanya",
-    amountKobo: naira(154_220),
-    bankName: "Access Bank",
-    accountMasked: "Access Bank · 0085148566",
-    accountName: "MARYCYNTHIA EZEANYA",
-    requestedAt: "2026-12-01T10:15:00Z",
-    status: "Pending",
-  },
-  {
-    id: "mwd-2",
-    reference: "WDR-20261201-002",
-    memberId: "K2TGV3",
-    memberName: "Funmilayo Adebayo",
-    amountKobo: naira(246_750),
-    bankName: "GTBank",
-    accountMasked: "GTBank · 0123456789",
-    accountName: "FUNMILAYO ADEBAYO",
-    requestedAt: "2026-12-01T09:42:00Z",
-    status: "Pending",
-  },
-  {
-    id: "mwd-3",
-    reference: "WDR-20261130-008",
-    memberId: "M3JZLN",
-    memberName: "Bisola Akande",
-    amountKobo: naira(94_500),
-    bankName: "First Bank",
-    accountMasked: "First Bank · 3045674027",
-    accountName: "BISOLA AKANDE",
-    requestedAt: "2026-11-30T15:20:00Z",
-    status: "Paid",
-    proofRef: "TRF2026113000912",
-  },
-];
-
-const INITIAL_TXS: AdminWalletTx[] = [
-  {
-    id: "awt-1",
-    reference: "PSTK-FUND-20261201-01",
-    kind: "Funding",
-    direction: "Credit",
-    amountKobo: naira(3_000_000),
-    channel: "Paystack · Bank transfer",
-    destination: "Central Admin Paystack wallet",
-    status: "Successful",
-    createdAt: "2026-12-01T09:15:00Z",
-    note: "Paystack wallet top-up ahead of December 2026 payout disbursement",
-  },
-  {
-    id: "awt-2",
-    reference: "PB-2026-12",
-    kind: "Disbursement",
-    direction: "Debit",
-    amountKobo: naira(154_220),
-    channel: "Wallet payout credit",
-    destination: "Member wallets (PB-2026-12)",
-    status: "Successful",
-    createdAt: "2026-12-01T09:30:00Z",
-    note: "December 2026 savings & interest credited to member wallets",
-  },
-  {
-    id: "awt-3",
-    reference: "WDR-20261130-008",
-    kind: "Member withdrawal",
-    direction: "Debit",
-    amountKobo: naira(94_500),
-    channel: "Paystack transfer",
-    destination: "Bisola Akande · First Bank · 3045674027",
-    status: "Successful",
-    createdAt: "2026-11-30T15:25:00Z",
-    note: "Approved member withdrawal · Ref TRF2026113000912",
-  },
-  {
-    id: "awt-4",
-    reference: "ADM-WDR-20261129-04",
-    kind: "Admin withdrawal",
-    direction: "Debit",
-    amountKobo: naira(500_000),
-    channel: "Bank transfer",
-    destination: "Zenith Bank · 1018473910",
-    status: "Successful",
-    createdAt: "2026-11-29T16:10:00Z",
-    note: "Settlement withdrawal to cooperative local bank account",
-  },
-  {
-    id: "awt-5",
-    reference: "PSTK-FUND-20261120-02",
-    kind: "Funding",
-    direction: "Credit",
-    amountKobo: naira(2_598_720),
-    channel: "Paystack · Card",
-    destination: "Central Admin Paystack wallet",
-    status: "Successful",
-    createdAt: "2026-11-20T11:45:00Z",
-    note: "Wallet funding for operational reserve",
-  },
-];
-
-const WD_TONE: Record<WithdrawalStatus, "pending" | "ok" | "fail"> = {
-  Pending: "pending",
-  Paid: "ok",
-  Rejected: "fail",
-};
-
-const STATUS_TONE: Record<TxStatus, "ok" | "pending" | "fail"> = {
-  Successful: "ok",
-  Pending: "pending",
-  Failed: "fail",
-};
-
 const QUICK_AMOUNTS = [100_000, 500_000, 1_000_000, 2_500_000] as const;
 
-const fmtDate = (iso: string) => {
+const STATUS_FILTERS: { value: QueueStatusFilter; label: string }[] = [
+  { value: "open", label: "Open" },
+  { value: "requested", label: "Awaiting review" },
+  { value: "approved", label: "Awaiting release" },
+  { value: "processing", label: "Processing" },
+  { value: "paid", label: "Paid" },
+  { value: "rejected", label: "Rejected" },
+  { value: "failed", label: "Failed" },
+  { value: "reversed", label: "Reversed" },
+  { value: "all", label: "All" },
+];
+
+const STATUS_TONE: Record<
+  AdminWalletWithdrawalStatus,
+  "pending" | "info" | "ok" | "fail" | "mute"
+> = {
+  requested: "pending",
+  approved: "info",
+  processing: "info",
+  paid: "ok",
+  rejected: "fail",
+  cancelled: "mute",
+  failed: "fail",
+  reversed: "fail",
+};
+
+const ERROR_CODE_FALLBACKS: Record<string, string> = {
+  super_admin_required:
+    "Only a Super Admin can release withdrawal payments.",
+  releaser_security_hold:
+    "Your account is within a 48-hour security pause after a recent password change.",
+  separation_of_duties:
+    "You cannot release a withdrawal to yourself or to bank details you directly entered.",
+  wrong_password: "The password you entered is incorrect.",
+  code_cooldown: "A release code was just sent.",
+  invalid_release_code:
+    "That 6-digit code is incorrect or does not match this withdrawal.",
+  expired_release_code: "This release code has expired.",
+  too_many_code_attempts: "Too many incorrect code attempts.",
+  insufficient_gateway_balance: "Paystack transfer balance is too low.",
+  destination_changed:
+    "The member’s saved bank details changed after this request was created.",
+  ledger_mismatch:
+    "Held wallet funds do not match this withdrawal amount.",
+  security_hold:
+    "This member is within a 48-hour security pause after a recent account change.",
+  member_not_active: "This member’s account is suspended or inactive.",
+  code_delivery_failed: "We couldn’t email the release code right now.",
+  invalid_withdrawal_status:
+    "This withdrawal is no longer in the required state.",
+  transfer_exists:
+    "Paystack already holds a transfer for this withdrawal, so it cannot be rejected.",
+  transfer_refused: "Paystack refused the transfer.",
+};
+
+const ERROR_CODE_HINTS: Record<string, string> = {
+  releaser_security_hold: "Another Super Admin must release this payment.",
+  code_cooldown: "Wait a moment before requesting a new code.",
+  expired_release_code: "Request a new release code to continue.",
+  too_many_code_attempts: "Request a new release code to continue.",
+  insufficient_gateway_balance:
+    "Fund Paystack first, then retry release (your code was not consumed).",
+  destination_changed:
+    "Reject this request so the member can submit a new one.",
+  ledger_mismatch: "Do not release — escalate for investigation.",
+  code_delivery_failed: "Please try requesting the release code again.",
+  invalid_withdrawal_status: "Refresh the queue to see the latest status.",
+  transfer_exists: "Use Recheck to sync the latest status from Paystack.",
+  transfer_refused:
+    "Status returned to Awaiting release — resolve the issue and request a new release code.",
+};
+
+function readWithdrawalError(err: unknown): { code?: string; message: string } {
+  if (err instanceof ApiError) {
+    const code = err.errors?.code?.[0];
+    const payloadMsg =
+      err.payload &&
+      typeof err.payload === "object" &&
+      "message" in err.payload &&
+      typeof (err.payload as { message?: unknown }).message === "string"
+        ? (err.payload as { message: string }).message.trim()
+        : "";
+    const firstFieldError = err.errors
+      ? Object.entries(err.errors)
+          .filter(([k]) => k !== "code")
+          .flatMap(([, msgs]) => msgs)
+          .find((m) => typeof m === "string" && m.trim().length > 0)
+          ?.trim()
+      : undefined;
+
+    const primary =
+      payloadMsg ||
+      firstFieldError ||
+      (code && ERROR_CODE_FALLBACKS[code]) ||
+      err.message ||
+      "Something went wrong. Please try again.";
+
+    const hint = code ? ERROR_CODE_HINTS[code] : undefined;
+    if (hint && !primary.toLowerCase().includes(hint.toLowerCase())) {
+      const sep = /[.!?]$/.test(primary) ? " " : ". ";
+      return { code, message: `${primary}${sep}${hint}` };
+    }
+    return { code, message: primary };
+  }
+  return {
+    message:
+      err instanceof Error && err.message
+        ? err.message
+        : "Something went wrong. Please try again.",
+  };
+}
+
+const fmtDate = (iso?: string | null) => {
+  if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? iso
@@ -212,315 +201,496 @@ const fmtDate = (iso: string) => {
       });
 };
 
-const maskAccount = (acct: AdminBankAccount) =>
+const isHoldActive = (iso?: string | null) => {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return !Number.isNaN(t) && t > Date.now();
+};
+
+const formatBank = (acct: AdminBankAccount) =>
   `${acct.bankName} · ${acct.accountNumber}`;
 
 export function AdminWalletsPage() {
+  const { session } = useAuth();
+  const { repos } = useServices();
   const toast = useToast();
+  const isSuper =
+    session?.kind === "admin" && session.admin.role === "SuperAdmin";
 
-  const [balanceKobo, setBalanceKobo] = useState<number>(INITIAL_BALANCE_KOBO);
-  const [bankAccount, setBankAccount] =
-    useState<AdminBankAccount>(INITIAL_BANK);
-  const [memberWithdrawals, setMemberWithdrawals] = useState<
-    MemberWithdrawalRequest[]
-  >(INITIAL_MEMBER_WITHDRAWALS);
-  const [txs, setTxs] = useState<AdminWalletTx[]>(INITIAL_TXS);
-
-  const [section, setSection] = useState<MainSection>("withdrawals");
-  const [wdFilter, setWdFilter] = useState<WithdrawalFilter>("All");
-  const [ledgerTab, setLedgerTab] = useState<LedgerTab>("All");
+  // Live withdrawal queue state
+  const [statusFilter, setStatusFilter] = useState<QueueStatusFilter>("open");
+  const [needsAttentionOnly, setNeedsAttentionOnly] = useState(false);
   const [search, setSearch] = useState("");
-  const [viewingTx, setViewingTx] = useState<AdminWalletTx | null>(null);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
 
-  // Approve / reject member withdrawal modal state
-  const [approveReq, setApproveReq] = useState<MemberWithdrawalRequest | null>(
+  const [rows, setRows] = useState<AdminWalletWithdrawal[]>([]);
+  const [summary, setSummary] = useState<AdminWalletWithdrawalSummary | null>(
     null,
   );
-  const [approveProof, setApproveProof] = useState("");
-  const [rejectReq, setRejectReq] = useState<MemberWithdrawalRequest | null>(
-    null,
-  );
+  const [meta, setMeta] = useState<PageMeta>({
+    current_page: 1,
+    per_page: 15,
+    last_page: 1,
+    total: 0,
+  });
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Detail modal
+  const [detail, setDetail] = useState<AdminWalletWithdrawal | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+
+  // Approve confirm modal
+  const [approveTarget, setApproveTarget] =
+    useState<AdminWalletWithdrawal | null>(null);
+
+  // Reject modal
+  const [rejectTarget, setRejectTarget] =
+    useState<AdminWalletWithdrawal | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
-  // Fund central Paystack wallet modal state
+  // 2-step Super Admin Release modal
+  const [releaseTarget, setReleaseTarget] =
+    useState<AdminWalletWithdrawal | null>(null);
+  const [releaseStep, setReleaseStep] = useState<1 | 2>(1);
+  const [releasePassword, setReleasePassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [releaseCode, setReleaseCode] = useState("");
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
+  const [releaseInfo, setReleaseInfo] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
+
+  // Central Paystack wallet balance (live from GET /admin/paystack/balance)
+  const [centralBalanceKobo, setCentralBalanceKobo] = useState<number | null>(
+    null,
+  );
+  const [balanceLoading, setBalanceLoading] = useState(true);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+  const [bankAccount, setBankAccount] =
+    useState<AdminBankAccount>(INITIAL_BANK);
   const [fundOpen, setFundOpen] = useState(false);
   const [fundAmount, setFundAmount] = useState("");
   const [fundChannel, setFundChannel] = useState("Paystack · Bank transfer");
   const [fundNote, setFundNote] = useState("");
-
-  // Admin withdraw to local bank modal state
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawNote, setWithdrawNote] = useState("");
-
-  // Edit local bank account modal state
   const [bankOpen, setBankOpen] = useState(false);
   const [bankNameDraft, setBankNameDraft] = useState(INITIAL_BANK.bankName);
   const [acctNumDraft, setAcctNumDraft] = useState(INITIAL_BANK.accountNumber);
   const [acctNameDraft, setAcctNameDraft] = useState(INITIAL_BANK.accountName);
 
-  const q = search.trim().toLowerCase();
+  // Debounce search
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setPage(1);
+    }, 350);
+    return () => {
+      if (searchTimer.current) clearTimeout(searchTimer.current);
+    };
+  }, [search]);
 
-  const filteredWithdrawals = useMemo(
-    () =>
-      memberWithdrawals.filter(
-        (w) =>
-          (wdFilter === "All" || w.status === wdFilter) &&
-          (!q ||
-            `${w.memberName} ${w.memberId} ${w.reference} ${w.bankName} ${w.accountMasked}`
-              .toLowerCase()
-              .includes(q)),
-      ),
-    [memberWithdrawals, wdFilter, q],
+  // 60-second resend cooldown timer
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setInterval(() => {
+      setCooldown((c) => (c > 1 ? c - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [cooldown]);
+
+  const requestIdRef = useRef(0);
+
+  const loadQueue = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!repos.admin.listWalletWithdrawals) {
+        setRows([]);
+        setLoading(false);
+        return;
+      }
+      const reqId = ++requestIdRef.current;
+      if (!opts?.silent) setLoading(true);
+      setError(null);
+      try {
+        const res = await repos.admin.listWalletWithdrawals({
+          status: statusFilter,
+          needsAttention: needsAttentionOnly || undefined,
+          search: debouncedSearch || undefined,
+          page,
+          perPage: 15,
+        });
+        if (reqId !== requestIdRef.current) return;
+        setRows(res.data);
+        setMeta(res.meta);
+        if (res.summary) setSummary(res.summary);
+      } catch (e) {
+        if (reqId !== requestIdRef.current) return;
+        const parsed = readWithdrawalError(e);
+        setError(parsed.message);
+        if (!opts?.silent) setRows([]);
+      } finally {
+        if (reqId === requestIdRef.current) setLoading(false);
+      }
+    },
+    [repos.admin, statusFilter, needsAttentionOnly, debouncedSearch, page],
   );
 
-  const filteredTxs = useMemo(
-    () =>
-      txs.filter(
-        (t) =>
-          (ledgerTab === "All" || t.kind === ledgerTab) &&
-          (!q ||
-            `${t.reference} ${t.kind} ${t.channel} ${t.destination} ${t.note}`
-              .toLowerCase()
-              .includes(q)),
-      ),
-    [txs, ledgerTab, q],
+  // Fetch on mount and whenever filter/search/page changes
+  useEffect(() => {
+    void loadQueue();
+  }, [loadQueue]);
+
+  const balanceRequestIdRef = useRef(0);
+
+  const loadPaystackBalance = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!repos.admin.getPaystackBalance) {
+        setBalanceLoading(false);
+        return;
+      }
+      const reqId = ++balanceRequestIdRef.current;
+      if (!opts?.silent) setBalanceLoading(true);
+      setBalanceError(null);
+      try {
+        const res = await repos.admin.getPaystackBalance();
+        if (reqId !== balanceRequestIdRef.current) return;
+        setCentralBalanceKobo(res.balanceKobo);
+      } catch (e) {
+        if (reqId !== balanceRequestIdRef.current) return;
+        setBalanceError(readWithdrawalError(e).message);
+      } finally {
+        if (reqId === balanceRequestIdRef.current) setBalanceLoading(false);
+      }
+    },
+    [repos.admin],
   );
 
-  const pendingWithdrawals = memberWithdrawals.filter(
-    (w) => w.status === "Pending",
-  );
-  const pendingWithdrawalsSum = pendingWithdrawals.reduce(
-    (s, w) => s + w.amountKobo,
-    0,
-  );
-  const totalFundedKobo = txs
-    .filter((t) => t.kind === "Funding" && t.status === "Successful")
-    .reduce((s, t) => s + t.amountKobo, 0);
-  const memberWithdrawalsPaidKobo = txs
-    .filter((t) => t.kind === "Member withdrawal" && t.status === "Successful")
-    .reduce((s, t) => s + t.amountKobo, 0);
-  const adminWithdrawalsKobo = txs
-    .filter((t) => t.kind === "Admin withdrawal" && t.status === "Successful")
-    .reduce((s, t) => s + t.amountKobo, 0);
+  useEffect(() => {
+    void loadPaystackBalance();
+  }, [loadPaystackBalance]);
 
+  // Refetch in the background when the browser tab regains focus
+  useEffect(() => {
+    const onFocus = () => {
+      void loadPaystackBalance({ silent: true });
+      void loadQueue({ silent: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void loadPaystackBalance({ silent: true });
+        void loadQueue({ silent: true });
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadPaystackBalance, loadQueue]);
+
+  const openDetail = async (row: AdminWalletWithdrawal) => {
+    setDetail(row);
+    if (!repos.admin.getWalletWithdrawal) return;
+    setDetailLoading(true);
+    try {
+      const fresh = await repos.admin.getWalletWithdrawal(row.id);
+      setDetail(fresh);
+      setRows((prev) => prev.map((r) => (r.id === fresh.id ? fresh : r)));
+    } catch {
+      // Keep the list snapshot if detail fetch fails
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleApprove = async () => {
+    if (!approveTarget || !repos.admin.approveWalletWithdrawal) return;
+    setBusyId(approveTarget.id);
+    try {
+      const updated = await repos.admin.approveWalletWithdrawal(
+        approveTarget.id,
+      );
+      setApproveTarget(null);
+      if (detail?.id === updated.id) setDetail(updated);
+      toast(
+        `Approved ${approveTarget.memberName}’s withdrawal (${formatNaira(approveTarget.amountKobo)}). Ready for Super Admin release.`,
+      );
+      await loadQueue();
+    } catch (e) {
+      toast(readWithdrawalError(e).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleReject = async () => {
+    if (!rejectTarget || !repos.admin.rejectWalletWithdrawal) return;
+    setBusyId(rejectTarget.id);
+    try {
+      const updated = await repos.admin.rejectWalletWithdrawal(
+        rejectTarget.id,
+        rejectReason.trim() || undefined,
+      );
+      setRejectTarget(null);
+      setRejectReason("");
+      if (detail?.id === updated.id) setDetail(updated);
+      toast(
+        `Rejected withdrawal for ${rejectTarget.memberName}. Funds returned to member’s wallet.`,
+      );
+      await loadQueue();
+    } catch (e) {
+      const parsed = readWithdrawalError(e);
+      toast(parsed.message);
+      if (parsed.code === "transfer_exists") {
+        await loadQueue();
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openReleaseModal = (row: AdminWalletWithdrawal) => {
+    setReleaseTarget(row);
+    setReleaseStep(1);
+    setReleasePassword("");
+    setShowPassword(false);
+    setReleaseCode("");
+    setReleaseError(null);
+    setReleaseInfo(null);
+    setCooldown(0);
+  };
+
+  const handleRequestReleaseCode = async () => {
+    if (
+      !releaseTarget ||
+      !releasePassword ||
+      !repos.admin.requestWalletWithdrawalReleaseCode
+    ) {
+      return;
+    }
+    setReleaseBusy(true);
+    setReleaseError(null);
+    try {
+      const res = await repos.admin.requestWalletWithdrawalReleaseCode(
+        releaseTarget.id,
+        releasePassword,
+      );
+      setReleaseInfo(res.message);
+      setReleaseStep(2);
+      setCooldown(60);
+      toast("6-digit release code sent to your email.");
+    } catch (e) {
+      const parsed = readWithdrawalError(e);
+      setReleaseError(parsed.message);
+      if (parsed.code === "code_cooldown") {
+        setCooldown(60);
+        setReleaseStep(2);
+      }
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
+  const handleConfirmRelease = async () => {
+    if (
+      !releaseTarget ||
+      releaseCode.trim().length !== 6 ||
+      !repos.admin.releaseWalletWithdrawal
+    ) {
+      return;
+    }
+    setReleaseBusy(true);
+    setReleaseError(null);
+    try {
+      const updated = await repos.admin.releaseWalletWithdrawal(
+        releaseTarget.id,
+        releaseCode.trim(),
+      );
+      setCentralBalanceKobo((b) =>
+        b === null ? null : Math.max(0, b - releaseTarget.amountKobo),
+      );
+      setReleaseTarget(null);
+      if (detail?.id === updated.id) setDetail(updated);
+      toast(
+        `Transfer sent to Paystack for ${releaseTarget.memberName} (${formatNaira(releaseTarget.amountKobo)}). Status: Processing.`,
+      );
+      await Promise.all([
+        loadQueue(),
+        loadPaystackBalance({ silent: true }),
+      ]);
+    } catch (e) {
+      const parsed = readWithdrawalError(e);
+      setReleaseError(parsed.message);
+      if (
+        parsed.code === "expired_release_code" ||
+        parsed.code === "too_many_code_attempts" ||
+        parsed.code === "transfer_refused"
+      ) {
+        setReleaseCode("");
+      }
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
+  const handleVerify = async (row: AdminWalletWithdrawal) => {
+    if (!repos.admin.verifyWalletWithdrawal) return;
+    setBusyId(row.id);
+    try {
+      const updated = await repos.admin.verifyWalletWithdrawal(row.id);
+      if (detail?.id === updated.id) setDetail(updated);
+      toast(
+        `Verified ${row.reference}: status is now ${updated.statusLabel}.`,
+      );
+      await loadQueue();
+    } catch (e) {
+      toast(readWithdrawalError(e).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const exportCsv = () => {
+    downloadCsv(
+      `wallet-withdrawals-${statusFilter}.csv`,
+      [
+        "Reference",
+        "Member ID",
+        "Member",
+        "Amount",
+        "Bank",
+        "Account Number",
+        "Account Name",
+        "Status",
+        "Needs Attention",
+        "Requested",
+      ],
+      rows.map((w) => [
+        w.reference,
+        w.memberCode || w.memberId,
+        w.memberName,
+        formatNaira(w.amountKobo),
+        w.bankName,
+        w.accountNumber,
+        w.accountName,
+        w.statusLabel,
+        w.needsAttention ? "Yes" : "No",
+        fmtDate(w.createdAt),
+      ]),
+    );
+    toast("Withdrawals exported.");
+  };
+
+  // KPI metrics from GET /admin/wallet-withdrawals meta.counts & meta.amounts
+  const counts = useMemo(() => {
+    const requested = rows.filter((r) => r.status === "requested");
+    const approved = rows.filter((r) => r.status === "approved");
+    const processing = rows.filter((r) => r.status === "processing");
+    const paid = rows.filter((r) => r.status === "paid");
+    const attention = rows.filter((r) => r.needsAttention);
+    return {
+      requestedCount: summary?.counts.requested ?? requested.length,
+      requestedSum:
+        summary?.amountsKobo.requested ??
+        requested.reduce((s, r) => s + r.amountKobo, 0),
+      approvedCount: summary?.counts.approved ?? approved.length,
+      approvedSum:
+        summary?.amountsKobo.approved ??
+        approved.reduce((s, r) => s + r.amountKobo, 0),
+      processingCount: summary?.counts.processing ?? processing.length,
+      processingSum:
+        summary?.amountsKobo.processing ??
+        processing.reduce((s, r) => s + r.amountKobo, 0),
+      paidCount: summary?.counts.paid ?? paid.length,
+      paidSum:
+        summary?.amountsKobo.paid ??
+        paid.reduce((s, r) => s + r.amountKobo, 0),
+      attentionCount: attention.length,
+    };
+  }, [rows, summary]);
+
+  const firstRow = meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
+  const lastRow = Math.min(meta.total, meta.current_page * meta.per_page);
+
+  // Central Paystack wallet handlers (UI-ready, awaiting client directive for live endpoints)
+  const availableBalanceKobo = centralBalanceKobo ?? 0;
   const fundNaira = Number(fundAmount.replace(/[^\d.]/g, "")) || 0;
   const fundKobo = naira(fundNaira);
-
   const withdrawNaira = Number(withdrawAmount.replace(/[^\d.]/g, "")) || 0;
   const withdrawKobo = naira(withdrawNaira);
-  const withdrawTooMuch = withdrawKobo > balanceKobo;
+  const withdrawTooMuch = withdrawKobo > availableBalanceKobo;
 
-  const approveExceedsBalance =
-    Boolean(approveReq) && (approveReq?.amountKobo ?? 0) > balanceKobo;
-
-  const openFund = () => {
-    setFundAmount("");
-    setFundChannel("Paystack · Bank transfer");
-    setFundNote("");
-    setFundOpen(true);
-  };
-
-  const openWithdraw = () => {
-    setWithdrawAmount("");
-    setWithdrawNote("");
-    setWithdrawOpen(true);
-  };
-
-  const openBankModal = () => {
-    setBankNameDraft(bankAccount.bankName);
-    setAcctNumDraft(bankAccount.accountNumber);
-    setAcctNameDraft(bankAccount.accountName);
-    setBankOpen(true);
-  };
-
-  const handleApproveMemberWithdrawal = () => {
-    if (!approveReq || !approveProof.trim() || approveExceedsBalance) return;
-    const ref = approveProof.trim();
-    const nowIso = new Date().toISOString();
-    setBalanceKobo((prev) => Math.max(0, prev - approveReq.amountKobo));
-    setMemberWithdrawals((prev) =>
-      prev.map((w) =>
-        w.id === approveReq.id ? { ...w, status: "Paid", proofRef: ref } : w,
-      ),
-    );
-    setTxs((prev) => [
-      {
-        id: `awt-${Date.now()}`,
-        reference: approveReq.reference,
-        kind: "Member withdrawal",
-        direction: "Debit",
-        amountKobo: approveReq.amountKobo,
-        channel: "Paystack transfer",
-        destination: `${approveReq.memberName} · ${approveReq.accountMasked}`,
-        status: "Successful",
-        createdAt: nowIso,
-        note: `Approved member withdrawal to ${approveReq.accountName} · Ref ${ref}`,
-      },
-      ...prev,
-    ]);
-    toast(
-      `Approved and paid ${formatNaira(approveReq.amountKobo)} to ${approveReq.memberName} (${approveReq.accountMasked}).`,
-    );
-    setApproveReq(null);
-    setApproveProof("");
-  };
-
-  const handleRejectMemberWithdrawal = () => {
-    if (!rejectReq || !rejectReason.trim()) return;
-    const reason = rejectReason.trim();
-    setMemberWithdrawals((prev) =>
-      prev.map((w) =>
-        w.id === rejectReq.id
-          ? { ...w, status: "Rejected", rejectionReason: reason }
-          : w,
-      ),
-    );
-    toast(`Rejected withdrawal request for ${rejectReq.memberName}.`);
-    setRejectReq(null);
-    setRejectReason("");
-  };
-
-  const handleFund = () => {
+  const handleFundCentral = () => {
     if (fundNaira <= 0) return;
-    const nowIso = new Date().toISOString();
-    const ref = `PSTK-FUND-${Date.now().toString().slice(-6)}`;
-    setBalanceKobo((prev) => prev + fundKobo);
-    setTxs((prev) => [
-      {
-        id: `awt-${Date.now()}`,
-        reference: ref,
-        kind: "Funding",
-        direction: "Credit",
-        amountKobo: fundKobo,
-        channel: fundChannel,
-        destination: "Central Admin Paystack wallet",
-        status: "Successful",
-        createdAt: nowIso,
-        note: fundNote.trim() || `Funded Paystack wallet via ${fundChannel}`,
-      },
-      ...prev,
-    ]);
+    setCentralBalanceKobo((b) => (b ?? 0) + fundKobo);
     toast(`Paystack wallet funded with ${formatNaira(fundKobo)}.`);
     setFundOpen(false);
   };
 
-  const handleWithdraw = () => {
+  const handleWithdrawCentral = () => {
     if (withdrawNaira <= 0 || withdrawTooMuch) return;
-    const nowIso = new Date().toISOString();
-    const ref = `ADM-WDR-${Date.now().toString().slice(-6)}`;
-    setBalanceKobo((prev) => Math.max(0, prev - withdrawKobo));
-    setTxs((prev) => [
-      {
-        id: `awt-${Date.now()}`,
-        reference: ref,
-        kind: "Admin withdrawal",
-        direction: "Debit",
-        amountKobo: withdrawKobo,
-        channel: "Bank transfer",
-        destination: maskAccount(bankAccount),
-        status: "Successful",
-        createdAt: nowIso,
-        note:
-          withdrawNote.trim() ||
-          `Admin withdrawal to ${maskAccount(bankAccount)} (${bankAccount.accountName})`,
-      },
-      ...prev,
-    ]);
+    setCentralBalanceKobo((b) => Math.max(0, (b ?? 0) - withdrawKobo));
     toast(
-      `Withdrew ${formatNaira(withdrawKobo)} to ${maskAccount(bankAccount)}.`,
+      `Withdrew ${formatNaira(withdrawKobo)} to ${formatBank(bankAccount)}.`,
     );
     setWithdrawOpen(false);
   };
 
   const handleSaveBank = () => {
-    if (
-      !bankNameDraft.trim() ||
-      acctNumDraft.replace(/\D/g, "").length !== 10 ||
-      !acctNameDraft.trim()
-    ) {
+    const digits = acctNumDraft.replace(/\D/g, "");
+    if (!bankNameDraft.trim() || digits.length !== 10 || !acctNameDraft.trim()) {
       return;
     }
     setBankAccount({
       bankName: bankNameDraft.trim(),
-      accountNumber: acctNumDraft.replace(/\D/g, ""),
+      accountNumber: digits,
       accountName: acctNameDraft.trim().toUpperCase(),
     });
     toast("Settlement bank account updated.");
     setBankOpen(false);
   };
 
-  const exportCsv = () => {
-    if (section === "withdrawals") {
-      downloadCsv(
-        "member-withdrawal-requests.csv",
-        [
-          "Reference",
-          "Member ID",
-          "Member",
-          "Amount",
-          "Bank account",
-          "Status",
-          "Requested",
-        ],
-        filteredWithdrawals.map((w) => [
-          w.reference,
-          w.memberId,
-          w.memberName,
-          formatNaira(w.amountKobo),
-          w.accountMasked,
-          w.status,
-          fmtDate(w.requestedAt),
-        ]),
-      );
-      toast("Member withdrawal requests exported.");
-      return;
-    }
-    downloadCsv(
-      "admin-paystack-wallet.csv",
-      [
-        "Reference",
-        "Type",
-        "Direction",
-        "Amount",
-        "Channel",
-        "Destination",
-        "Status",
-        "Date",
-      ],
-      filteredTxs.map((t) => [
-        t.reference,
-        t.kind,
-        t.direction,
-        formatNaira(t.amountKobo),
-        t.channel,
-        t.destination,
-        t.status,
-        fmtDate(t.createdAt),
-      ]),
-    );
-    toast("Wallet ledger exported.");
-  };
-
   return (
     <>
       <AdminPageHeader
         title="Wallet"
-        sub="Manage your central Paystack wallet, approve member bank withdrawals, and withdraw to your local bank account."
+        sub="Review and approve member bank withdrawals, release approved transfers via Paystack, and manage your central wallet."
         actions={
-          <Button
-            variant="outline"
-            size="sm"
-            icon={<Download size={16} />}
-            onClick={exportCsv}
-          >
-            Export CSV
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<RefreshCw size={15} />}
+              disabled={loading || balanceLoading}
+              onClick={() => {
+                void loadPaystackBalance();
+                void loadQueue();
+              }}
+            >
+              Refresh
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<Download size={16} />}
+              disabled={rows.length === 0}
+              onClick={exportCsv}
+            >
+              Export CSV
+            </Button>
+          </div>
         }
       />
 
       <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
-        {/* Central Admin Paystack wallet balance card + settlement bank card */}
+        {/* Central Admin Paystack Wallet + Local Bank Account */}
         <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
           <Card tone="night" className="flex flex-col justify-between gap-4 p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -532,19 +702,46 @@ export function AdminWalletsPage() {
                 Active
               </Pill>
             </div>
-            <div className="text-3xl font-extrabold tracking-tight tabular-nums sm:text-[42px]">
-              {formatNaira(balanceKobo)}
+            <div className="flex min-h-[48px] items-center text-3xl font-extrabold tracking-tight tabular-nums sm:text-[42px]">
+              {balanceLoading && centralBalanceKobo === null ? (
+                <LoaderCircle
+                  size={30}
+                  className="animate-spin text-white/75"
+                  aria-label="Loading balance"
+                />
+              ) : centralBalanceKobo === null ? (
+                "—"
+              ) : (
+                formatNaira(centralBalanceKobo)
+              )}
             </div>
+            {balanceError && (
+              <p className="text-xs font-semibold text-amber-200">
+                {balanceError}{" "}
+                <button
+                  type="button"
+                  onClick={() => void loadPaystackBalance()}
+                  className="underline hover:text-white"
+                >
+                  Retry
+                </button>
+              </p>
+            )}
             <p className="text-[13px] font-semibold leading-relaxed text-white/75">
-              Fund this central Paystack wallet to cover member bank withdrawal
-              approvals, or withdraw available funds to your local bank account.
+              Fund your central Paystack wallet to cover member bank withdrawal
+              releases, or withdraw available funds directly to your local bank
+              account.
             </p>
             <div className="flex flex-wrap gap-2.5 pt-1">
               <Button
                 size="md"
                 variant="gold"
                 icon={<Plus size={18} />}
-                onClick={openFund}
+                onClick={() => {
+                  setFundAmount("");
+                  setFundNote("");
+                  setFundOpen(true);
+                }}
               >
                 Fund Paystack wallet
               </Button>
@@ -553,8 +750,12 @@ export function AdminWalletsPage() {
                 variant="outline"
                 className="border-white/25 bg-white/10 text-white hover:bg-white/20"
                 icon={<ArrowUpRight size={18} />}
-                disabled={balanceKobo <= 0}
-                onClick={openWithdraw}
+                disabled={availableBalanceKobo <= 0}
+                onClick={() => {
+                  setWithdrawAmount("");
+                  setWithdrawNote("");
+                  setWithdrawOpen(true);
+                }}
               >
                 Withdraw to bank
               </Button>
@@ -564,9 +765,7 @@ export function AdminWalletsPage() {
           <Card className="flex flex-col justify-between gap-4 p-6">
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-extrabold">
-                  Local bank account
-                </h2>
+                <h2 className="text-base font-extrabold">Local bank account</h2>
                 <Pill tone="ok" icon={<Check size={12} />}>
                   Verified
                 </Pill>
@@ -576,20 +775,25 @@ export function AdminWalletsPage() {
                   <Landmark size={20} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <b className="text-[15px]">{maskAccount(bankAccount)}</b>
+                  <b className="text-[15px]">{formatBank(bankAccount)}</b>
                   <span className="truncate text-xs font-semibold text-mute">
                     {bankAccount.accountName}
                   </span>
                 </span>
               </div>
               <p className="text-[13px] font-semibold leading-relaxed text-mute">
-                Admin withdrawals from the central Paystack wallet settle
+                Admin withdrawals from your central Paystack wallet settle
                 directly into this local bank account.
               </p>
             </div>
             <button
               type="button"
-              onClick={openBankModal}
+              onClick={() => {
+                setBankNameDraft(bankAccount.bankName);
+                setAcctNumDraft(bankAccount.accountNumber);
+                setAcctNameDraft(bankAccount.accountName);
+                setBankOpen(true);
+              }}
               className="self-start text-sm font-bold text-brand hover:underline"
             >
               Change bank account
@@ -598,498 +802,805 @@ export function AdminWalletsPage() {
         </div>
 
         {/* Summary KPIs */}
-        <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3.5 sm:grid-cols-3">
           <Kpi
-            label="Pending member withdrawals"
-            value={String(pendingWithdrawals.length)}
-            note={formatNaira(pendingWithdrawalsSum)}
-            tone={pendingWithdrawals.length > 0 ? "warn" : "good"}
+            label="Awaiting review"
+            value={String(counts.requestedCount)}
+            note={
+              counts.requestedCount > 0
+                ? formatNaira(counts.requestedSum)
+                : "No pending reviews"
+            }
+            tone={counts.requestedCount > 0 ? "warn" : "good"}
           />
           <Kpi
-            label="Total funded"
-            value={formatNaira(totalFundedKobo)}
-            note="Credits into Paystack wallet"
-            tone="good"
+            label="Awaiting release"
+            value={String(counts.approvedCount)}
+            note={
+              counts.approvedCount > 0
+                ? `${formatNaira(counts.approvedSum)} · Super Admin`
+                : "None awaiting release"
+            }
           />
           <Kpi
-            label="Member withdrawals paid"
-            value={formatNaira(memberWithdrawalsPaidKobo)}
-            note="Sent to members’ local banks"
-          />
-          <Kpi
-            label="Admin withdrawals"
-            value={formatNaira(adminWithdrawalsKobo)}
-            note={`Sent to ${maskAccount(bankAccount)}`}
+            label="Total withdrawn"
+            value={formatNaira(counts.paidSum)}
+            note={
+              counts.processingCount > 0
+                ? `${counts.paidCount} paid · ${counts.processingCount} processing`
+                : `${counts.paidCount} paid withdrawal${counts.paidCount === 1 ? "" : "s"}`
+            }
           />
         </div>
 
-        {/* Tabbed Activity Card */}
-        <Card className="flex flex-col gap-4 p-0 overflow-hidden">
-          {/* Sleek underline main tabs */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 pt-2">
-            <div className="flex items-center gap-6" role="tablist">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={section === "withdrawals"}
-                onClick={() => {
-                  setSection("withdrawals");
-                  setSearch("");
-                }}
-                className={cn(
-                  "relative flex items-center gap-2 border-b-2 py-3.5 text-sm font-bold transition",
-                  section === "withdrawals"
-                    ? "border-brand text-brand"
-                    : "border-transparent text-mute hover:text-ink",
-                )}
-              >
-                <span>Member withdrawal requests</span>
-                {pendingWithdrawals.length > 0 && (
-                  <span
+        {/* Member withdrawal queue card */}
+        <Card className="flex flex-col gap-4 overflow-hidden p-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3.5">
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-extrabold text-ink">
+                Member withdrawal queue
+              </h2>
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-brand-tint px-2 py-0.5 text-[11px] font-extrabold text-brand-dark">
+                {summary?.counts[statusFilter] ?? meta.total}
+              </span>
+            </div>
+
+            {!isSuper && (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-mute">
+                <Lock size={13} />
+                Admins can approve, reject &amp; recheck. Only Super Admins can
+                release payments.
+              </span>
+            )}
+          </div>
+
+          {/* Sleek segmented status filter + needs attention + search */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5">
+            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-soft p-1">
+              {STATUS_FILTERS.map((opt) => {
+                const active = statusFilter === opt.value;
+                const badgeCount = summary?.counts[opt.value];
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(opt.value);
+                      setPage(1);
+                    }}
                     className={cn(
-                      "inline-flex min-w-5 items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-extrabold",
-                      section === "withdrawals"
-                        ? "bg-brand-tint text-brand-dark"
-                        : "bg-pending-tint text-pending",
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
+                      active
+                        ? "bg-white text-brand shadow-xs"
+                        : "text-mute hover:text-ink",
                     )}
                   >
-                    {pendingWithdrawals.length} pending
-                  </span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                role="tab"
-                aria-selected={section === "ledger"}
-                onClick={() => {
-                  setSection("ledger");
-                  setSearch("");
-                }}
-                className={cn(
-                  "relative flex items-center gap-2 border-b-2 py-3.5 text-sm font-bold transition",
-                  section === "ledger"
-                    ? "border-brand text-brand"
-                    : "border-transparent text-mute hover:text-ink",
-                )}
-              >
-                <span>Wallet ledger</span>
-                <span
-                  className={cn(
-                    "inline-flex min-w-5 items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-extrabold",
-                    section === "ledger"
-                      ? "bg-brand-tint text-brand-dark"
-                      : "bg-soft text-mute",
-                  )}
-                >
-                  {txs.length}
-                </span>
-              </button>
+                    <span>{opt.label}</span>
+                    {badgeCount !== undefined && (
+                      <span
+                        className={cn(
+                          "rounded-full px-1.5 py-0.2 text-[11px]",
+                          active
+                            ? "bg-brand-tint text-brand-dark"
+                            : "bg-line/60 text-mute",
+                        )}
+                      >
+                        {badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-          </div>
 
-          {/* Sub-filter segmented control + search bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5">
-            {section === "withdrawals" ? (
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-soft p-1">
-                {(
-                  [
-                    ["All", memberWithdrawals.length],
-                    [
-                      "Pending",
-                      memberWithdrawals.filter((w) => w.status === "Pending")
-                        .length,
-                    ],
-                    [
-                      "Paid",
-                      memberWithdrawals.filter((w) => w.status === "Paid")
-                        .length,
-                    ],
-                    [
-                      "Rejected",
-                      memberWithdrawals.filter((w) => w.status === "Rejected")
-                        .length,
-                    ],
-                  ] as [WithdrawalFilter, number][]
-                ).map(([val, count]) => {
-                  const active = wdFilter === val;
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setWdFilter(val)}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
-                        active
-                          ? "bg-white text-brand shadow-xs"
-                          : "text-mute hover:text-ink",
-                      )}
-                    >
-                      <span>{val}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.2 text-[11px]",
-                          active
-                            ? "bg-brand-tint text-brand-dark"
-                            : "bg-line/60 text-mute",
-                        )}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNeedsAttentionOnly((v) => !v);
+                      setPage(1);
+                    }}
+                    className={cn(
+                      "inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition",
+                      needsAttentionOnly
+                        ? "border-fail bg-fail-tint text-fail"
+                        : "border-line bg-white text-mute hover:text-ink",
+                    )}
+                  >
+                    <ShieldAlert size={14} />
+                    Needs attention
+                  </button>
+
+                  <label className="flex h-10 w-full items-center gap-2 rounded-xl border border-line bg-soft/60 px-3 text-mute transition focus-within:border-brand focus-within:bg-white sm:w-60">
+                    <Search size={16} />
+                    <input
+                      type="search"
+                      name="withdrawal-queue-search"
+                      autoComplete="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-form-type="other"
+                      className="w-full bg-transparent text-sm font-semibold text-ink outline-none"
+                      placeholder="Search member or ref…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </label>
+                </div>
               </div>
-            ) : (
-              <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-soft p-1">
-                {(
-                  [
-                    ["All", "All", txs.length],
-                    [
-                      "Funding",
-                      "Funded",
-                      txs.filter((t) => t.kind === "Funding").length,
-                    ],
-                    [
-                      "Member withdrawal",
-                      "Member withdrawals",
-                      txs.filter((t) => t.kind === "Member withdrawal").length,
-                    ],
-                    [
-                      "Admin withdrawal",
-                      "Admin withdrawals",
-                      txs.filter((t) => t.kind === "Admin withdrawal").length,
-                    ],
-                    [
-                      "Disbursement",
-                      "Disbursed",
-                      txs.filter((t) => t.kind === "Disbursement").length,
-                    ],
-                  ] as [LedgerTab, string, number][]
-                ).map(([val, label, count]) => {
-                  const active = ledgerTab === val;
-                  return (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setLedgerTab(val)}
-                      className={cn(
-                        "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
-                        active
-                          ? "bg-white text-brand shadow-xs"
-                          : "text-mute hover:text-ink",
-                      )}
-                    >
-                      <span>{label}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.2 text-[11px]",
-                          active
-                            ? "bg-brand-tint text-brand-dark"
-                            : "bg-line/60 text-mute",
+
+              <div className="px-5 pb-5">
+                {loading ? (
+                  <LoadingScreen label="Loading withdrawal queue…" />
+                ) : error ? (
+                  <Card className="mx-auto flex max-w-xl flex-col items-start gap-3 p-6">
+                    <b className="text-base text-ink">
+                      We couldn’t load withdrawal requests
+                    </b>
+                    <p className="text-sm font-semibold text-mute">{error}</p>
+                    <Button size="md" onClick={() => void loadQueue()}>
+                      Try again
+                    </Button>
+                  </Card>
+                ) : (
+                  <>
+                    <DataTable<AdminWalletWithdrawal>
+                      rows={rows}
+                      rowKey={(w) => w.id}
+                      onRowClick={(w) => void openDetail(w)}
+                      empty="No withdrawal requests match these filters"
+                      columns={[
+                        {
+                          header: "Member",
+                          render: (w) => (
+                            <span className="flex flex-col gap-0.5">
+                              <b className="flex items-center gap-1.5">
+                                {w.memberName}
+                                {w.needsAttention && (
+                                  <span
+                                    title="Needs attention — investigate in Paystack"
+                                    className="inline-flex items-center gap-1 rounded-full bg-fail-tint px-2 py-0.5 text-[10px] font-extrabold text-fail"
+                                  >
+                                    <AlertTriangle size={11} />
+                                    Attention
+                                  </span>
+                                )}
+                              </b>
+                              <span className="font-mono text-xs text-mute">
+                                {w.memberCode || w.memberId} · {w.reference}
+                              </span>
+                            </span>
+                          ),
+                        },
+                        {
+                          header: "Amount",
+                          align: "right",
+                          render: (w) => (
+                            <b className="tabular-nums">
+                              {formatNaira(w.amountKobo)}
+                            </b>
+                          ),
+                        },
+                        {
+                          header: "Destination bank",
+                          render: (w) => (
+                            <span className="flex flex-col gap-0.5">
+                              <span className="font-semibold text-ink">
+                                {w.bankName} · {w.accountNumber}
+                              </span>
+                              <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-mute">
+                                <span>{w.accountName}</span>
+                                {w.nameMatches === false && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-pending-tint px-1.5 py-0.5 text-[10px] font-bold text-pending">
+                                    Name mismatch
+                                  </span>
+                                )}
+                                {isHoldActive(w.securityHoldUntil) && (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-fail-tint px-1.5 py-0.5 text-[10px] font-bold text-fail">
+                                    48h hold
+                                  </span>
+                                )}
+                              </span>
+                            </span>
+                          ),
+                        },
+                        {
+                          header: "Requested",
+                          render: (w) => (
+                            <span className="text-xs font-semibold text-mute">
+                              {fmtDate(w.createdAt)}
+                            </span>
+                          ),
+                        },
+                        {
+                          header: "Status",
+                          render: (w) => (
+                            <span className="flex flex-col items-start gap-1">
+                              <Pill tone={STATUS_TONE[w.status]} icon={false}>
+                                {w.statusLabel}
+                              </Pill>
+                              {w.rejectionReason && (
+                                <span className="max-w-44 truncate text-xs font-semibold text-fail">
+                                  {w.rejectionReason}
+                                </span>
+                              )}
+                              {w.failureReason && (
+                                <span className="max-w-44 truncate text-xs font-semibold text-fail">
+                                  {w.failureReason}
+                                </span>
+                              )}
+                            </span>
+                          ),
+                        },
+                        {
+                          header: "Action",
+                          render: (w) => {
+                            const isBusy = busyId === w.id;
+                            if (w.status === "requested") {
+                              return (
+                                <span
+                                  className="flex flex-wrap gap-1.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <Button
+                                    size="sm"
+                                    disabled={isBusy}
+                                    onClick={() => setApproveTarget(w)}
+                                  >
+                                    Approve
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="text-fail"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setRejectTarget(w);
+                                      setRejectReason("");
+                                    }}
+                                  >
+                                    Reject
+                                  </Button>
+                                </span>
+                              );
+                            }
+                            if (w.status === "approved") {
+                              return (
+                                <span
+                                  className="flex flex-wrap items-center gap-1.5"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  {isSuper ? (
+                                    <Button
+                                      size="sm"
+                                      icon={<KeyRound size={14} />}
+                                      disabled={isBusy}
+                                      onClick={() => openReleaseModal(w)}
+                                    >
+                                      Release
+                                    </Button>
+                                  ) : (
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-soft px-2.5 py-1 text-[11px] font-bold text-mute">
+                                      <Clock size={12} />
+                                      Super Admin release
+                                    </span>
+                                  )}
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    className="text-fail"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setRejectTarget(w);
+                                      setRejectReason("");
+                                    }}
+                                  >
+                                    Reject
+                                  </Button>
+                                </span>
+                              );
+                            }
+                            if (w.status === "processing") {
+                              return (
+                                <span onClick={(e) => e.stopPropagation()}>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    icon={<RefreshCw size={13} />}
+                                    disabled={isBusy}
+                                    onClick={() => void handleVerify(w)}
+                                  >
+                                    {isBusy ? "Checking…" : "Recheck"}
+                                  </Button>
+                                </span>
+                              );
+                            }
+                            return (
+                              <span className="text-xs font-semibold text-mute">
+                                View
+                              </span>
+                            );
+                          },
+                        },
+                      ]}
+                    />
+
+                    {/* Pagination */}
+                    {meta.total > 0 && (
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                        <p className="text-[13px] font-semibold text-mute">
+                          Showing {firstRow}–{lastRow} of {meta.total}{" "}
+                          withdrawal{meta.total === 1 ? "" : "s"}
+                        </p>
+                        {meta.last_page > 1 && (
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label="Previous page"
+                              icon={<ChevronLeft size={16} />}
+                              disabled={page <= 1}
+                              onClick={() => setPage((p) => Math.max(1, p - 1))}
+                            >
+                              <span className="sr-only">Previous page</span>
+                            </Button>
+                            <span className="text-xs font-bold text-mute">
+                              Page {meta.current_page} of {meta.last_page}
+                            </span>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              aria-label="Next page"
+                              icon={<ChevronRight size={16} />}
+                              disabled={page >= meta.last_page}
+                              onClick={() =>
+                                setPage((p) => Math.min(meta.last_page, p + 1))
+                              }
+                            >
+                              <span className="sr-only">Next page</span>
+                            </Button>
+                          </div>
                         )}
-                      >
-                        {count}
-                      </span>
-                    </button>
-                  );
-                })}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
-            )}
-
-            <label className="flex h-10 w-full items-center gap-2 rounded-xl border border-line bg-soft/60 px-3 text-mute transition focus-within:border-brand focus-within:bg-white sm:w-64">
-              <Search size={16} />
-              <input
-                className="w-full bg-transparent text-sm font-semibold text-ink outline-none"
-                placeholder={
-                  section === "withdrawals"
-                    ? "Search member or bank…"
-                    : "Search reference or note…"
-                }
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-            </label>
-          </div>
-
-          <div className="px-5 pb-5">
-            {section === "withdrawals" ? (
-              <DataTable<MemberWithdrawalRequest>
-                rows={filteredWithdrawals}
-                rowKey={(w) => w.id}
-                empty="No member withdrawal requests match these filters"
-                columns={[
-                  {
-                    header: "Member",
-                    render: (w) => (
-                      <span className="flex flex-col">
-                        <b>{w.memberName}</b>
-                        <span className="font-mono text-xs text-mute">
-                          {w.memberId} · {w.reference}
-                        </span>
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Amount",
-                    align: "right",
-                    render: (w) => <b>{formatNaira(w.amountKobo)}</b>,
-                  },
-                  {
-                    header: "Member’s local bank",
-                    render: (w) => (
-                      <span className="flex flex-col">
-                        <span className="font-semibold text-ink">
-                          {w.accountMasked}
-                        </span>
-                        <span className="text-xs font-semibold text-mute">
-                          {w.accountName}
-                        </span>
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Requested",
-                    render: (w) => (
-                      <span className="text-xs font-semibold text-mute">
-                        {fmtDate(w.requestedAt)}
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Status",
-                    render: (w) => (
-                      <span className="flex flex-col items-start gap-1">
-                        <Pill tone={WD_TONE[w.status]} icon={false}>
-                          {w.status}
-                        </Pill>
-                        {w.proofRef && (
-                          <span className="font-mono text-xs text-mute">
-                            {w.proofRef}
-                          </span>
-                        )}
-                        {w.rejectionReason && (
-                          <span className="text-xs font-semibold text-fail">
-                            {w.rejectionReason}
-                          </span>
-                        )}
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Action",
-                    render: (w) =>
-                      w.status === "Pending" ? (
-                        <span className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            onClick={() => {
-                              setApproveReq(w);
-                              setApproveProof("");
-                            }}
-                          >
-                            Approve & pay
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-fail"
-                            onClick={() => {
-                              setRejectReq(w);
-                              setRejectReason("");
-                            }}
-                          >
-                            Reject
-                          </Button>
-                        </span>
-                      ) : (
-                        <span className="text-xs font-semibold text-mute">
-                          —
-                        </span>
-                      ),
-                  },
-                ]}
-              />
-            ) : (
-              <DataTable<AdminWalletTx>
-                rows={filteredTxs}
-                rowKey={(t) => t.id}
-                onRowClick={(t) => setViewingTx(t)}
-                empty="No wallet transactions match these filters"
-                columns={[
-                  {
-                    header: "Type",
-                    render: (t) => (
-                      <span className="inline-flex items-center gap-2 font-bold">
-                        <span
-                          className={`flex size-8 items-center justify-center rounded-xl ${
-                            t.direction === "Credit"
-                              ? "bg-ok-tint text-ok"
-                              : "bg-soft text-ink"
-                          }`}
-                        >
-                          {t.direction === "Credit" ? (
-                            <ArrowDownLeft size={16} />
-                          ) : (
-                            <ArrowUpRight size={16} />
-                          )}
-                        </span>
-                        <span className="flex flex-col">
-                          <span>{t.kind}</span>
-                          <span className="font-mono text-xs font-semibold text-mute">
-                            {t.reference}
-                          </span>
-                        </span>
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Channel",
-                    render: (t) => (
-                      <span className="text-sm font-semibold text-mute">
-                        {t.channel}
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Destination",
-                    render: (t) => (
-                      <span className="text-sm font-semibold text-ink">
-                        {t.destination}
-                      </span>
-                    ),
-                  },
-                  {
-                    header: "Amount",
-                    align: "right",
-                    render: (t) => (
-                      <b
-                        className={
-                          t.direction === "Credit" ? "text-ok" : "text-ink"
-                        }
-                      >
-                        {t.direction === "Credit" ? "+" : "−"}
-                        {formatNaira(t.amountKobo)}
-                      </b>
-                    ),
-                  },
-                  {
-                    header: "Status",
-                    render: (t) => (
-                      <Pill
-                        tone={STATUS_TONE[t.status]}
-                        icon={
-                          t.status === "Successful" ? (
-                            <Check size={12} />
-                          ) : t.status === "Pending" ? (
-                            <Clock size={12} />
-                          ) : (
-                            <X size={12} />
-                          )
-                        }
-                      >
-                        {t.status}
-                      </Pill>
-                    ),
-                  },
-                  {
-                    header: "Date",
-                    render: (t) => (
-                      <span className="text-xs font-semibold text-mute">
-                        {fmtDate(t.createdAt)}
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            )}
-          </div>
         </Card>
       </div>
 
-      {/* Approve & pay member withdrawal modal */}
+      {/* Withdrawal detail modal */}
       <Modal
-        open={!!approveReq}
-        title={`Approve withdrawal for ${approveReq?.memberName}`}
-        onClose={() => setApproveReq(null)}
+        open={!!detail}
+        title={`Withdrawal ${detail?.reference ?? ""}`}
+        onClose={() => setDetail(null)}
         footer={
           <>
-            <Button variant="outline" onClick={() => setApproveReq(null)}>
+            <Button variant="outline" onClick={() => setDetail(null)}>
+              Close
+            </Button>
+            {detail?.status === "requested" && (
+              <>
+                <Button
+                  variant="outline"
+                  className="text-fail"
+                  onClick={() => {
+                    const target = detail;
+                    setDetail(null);
+                    setRejectTarget(target);
+                    setRejectReason("");
+                  }}
+                >
+                  Reject
+                </Button>
+                <Button
+                  onClick={() => {
+                    const target = detail;
+                    setDetail(null);
+                    setApproveTarget(target);
+                  }}
+                >
+                  Approve
+                </Button>
+              </>
+            )}
+            {detail?.status === "approved" && (
+              <>
+                <Button
+                  variant="outline"
+                  className="text-fail"
+                  onClick={() => {
+                    const target = detail;
+                    setDetail(null);
+                    setRejectTarget(target);
+                    setRejectReason("");
+                  }}
+                >
+                  Reject
+                </Button>
+                {isSuper && (
+                  <Button
+                    icon={<KeyRound size={15} />}
+                    onClick={() => {
+                      const target = detail;
+                      setDetail(null);
+                      openReleaseModal(target);
+                    }}
+                  >
+                    Release payment
+                  </Button>
+                )}
+              </>
+            )}
+            {detail?.status === "processing" && (
+              <Button
+                icon={<RefreshCw size={15} />}
+                disabled={busyId === detail.id}
+                onClick={() => void handleVerify(detail)}
+              >
+                Recheck Paystack status
+              </Button>
+            )}
+          </>
+        }
+      >
+        {detail && (
+          <div className="flex flex-col gap-3">
+            {detailLoading && (
+              <p className="text-xs font-semibold text-mute">
+                Refreshing latest details…
+              </p>
+            )}
+            {detail.needsAttention && (
+              <Banner tone="fail" icon={<AlertTriangle size={18} />}>
+                <b>Needs attention:</b> Paystack reconciliation detected a
+                mismatch. Investigate in the Paystack dashboard before taking
+                further action.
+              </Banner>
+            )}
+            {detail.nameMatches === false && (
+              <Banner tone="warn" icon={<ShieldAlert size={18} />}>
+                The bank account name does not match the member’s registered
+                name. Verify carefully before approving or releasing.
+              </Banner>
+            )}
+            {isHoldActive(detail.securityHoldUntil) && (
+              <Banner tone="warn" icon={<Lock size={18} />}>
+                Member is in a 48-hour security pause until{" "}
+                <b>{fmtDate(detail.securityHoldUntil)}</b>.
+              </Banner>
+            )}
+            <Card tone="soft" className="flex flex-col gap-1">
+              <KeyValue
+                label="Status"
+                value={
+                  <Pill tone={STATUS_TONE[detail.status]} icon={false}>
+                    {detail.statusLabel}
+                  </Pill>
+                }
+              />
+              <KeyValue
+                label="Amount"
+                value={<b>{formatNaira(detail.amountKobo)}</b>}
+              />
+              <KeyValue
+                label="Member"
+                value={`${detail.memberName}${detail.memberCode ? ` (${detail.memberCode})` : ""}`}
+              />
+              <KeyValue
+                label="Destination bank"
+                value={`${detail.bankName} · ${detail.accountNumber}`}
+              />
+              <KeyValue label="Account name" value={detail.accountName} />
+              {detail.nameMatches !== null &&
+                detail.nameMatches !== undefined && (
+                  <KeyValue
+                    label="Name check"
+                    value={
+                      detail.nameMatches ? (
+                        <Pill tone="ok" icon={<ShieldCheck size={12} />}>
+                          Matches member name
+                        </Pill>
+                      ) : (
+                        <Pill tone="pending" icon={<AlertTriangle size={12} />}>
+                          Name mismatch
+                        </Pill>
+                      )
+                    }
+                  />
+                )}
+              {detail.note && <KeyValue label="Member note" value={detail.note} />}
+              <KeyValue label="Requested" value={fmtDate(detail.createdAt)} />
+              {detail.approvedAt && (
+                <KeyValue
+                  label="Approved"
+                  value={`${detail.approvedBy ? `${detail.approvedBy} · ` : ""}${fmtDate(detail.approvedAt)}`}
+                />
+              )}
+              {detail.releasedAt && (
+                <KeyValue
+                  label="Released"
+                  value={`${detail.releasedBy ? `${detail.releasedBy} · ` : ""}${fmtDate(detail.releasedAt)}`}
+                />
+              )}
+              {detail.paidAt && (
+                <KeyValue label="Paid at" value={fmtDate(detail.paidAt)} />
+              )}
+              {detail.gatewayReference && (
+                <KeyValue
+                  label="Paystack reference"
+                  value={detail.gatewayReference}
+                />
+              )}
+              {detail.rejectionReason && (
+                <KeyValue
+                  label="Rejection reason"
+                  value={
+                    <span className="text-fail">{detail.rejectionReason}</span>
+                  }
+                />
+              )}
+              {detail.failureReason && (
+                <KeyValue
+                  label="Failure reason"
+                  value={
+                    <span className="text-fail">{detail.failureReason}</span>
+                  }
+                />
+              )}
+            </Card>
+          </div>
+        )}
+      </Modal>
+
+      {/* Approve confirmation modal */}
+      <Modal
+        open={!!approveTarget}
+        title="Approve withdrawal request"
+        onClose={() => setApproveTarget(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setApproveTarget(null)}>
               Cancel
             </Button>
             <Button
-              disabled={!approveProof.trim() || approveExceedsBalance}
-              onClick={handleApproveMemberWithdrawal}
+              disabled={busyId === approveTarget?.id}
+              onClick={() => void handleApprove()}
             >
-              Approve & send to bank
+              {busyId === approveTarget?.id
+                ? "Approving…"
+                : "Approve for release"}
             </Button>
           </>
         }
       >
-        {approveReq && (
+        {approveTarget && (
           <>
-            <Card tone="soft" className="flex flex-col gap-1">
-              <KeyValue
-                label="Amount"
-                value={<b>{formatNaira(approveReq.amountKobo)}</b>}
-              />
-              <KeyValue label="Member bank" value={approveReq.accountMasked} />
-              <KeyValue label="Account name" value={approveReq.accountName} />
-              <KeyValue label="Reference" value={approveReq.reference} />
-              <KeyValue
-                label="Central Paystack balance"
-                value={formatNaira(balanceKobo)}
-              />
-            </Card>
-            {approveExceedsBalance && (
-              <Banner tone="fail">
-                Insufficient central Paystack wallet balance. Fund your Paystack
-                wallet first before approving this withdrawal.
+            <p className="text-sm font-semibold text-mute">
+              Approving does not send money yet. It advances the request to{" "}
+              <b className="text-ink">Awaiting release</b> and notifies Super
+              Admins to release the Paystack transfer.
+            </p>
+            {approveTarget.nameMatches === false && (
+              <Banner tone="warn" icon={<ShieldAlert size={18} />}>
+                Bank account name (<b>{approveTarget.accountName}</b>) does not
+                match <b>{approveTarget.memberName}</b>.
               </Banner>
             )}
-            <TextField
-              label="Transfer reference / proof"
-              value={approveProof}
-              onChange={(e) => setApproveProof(e.target.value)}
-              placeholder="e.g. TRF20261201001"
-            />
+            <Card tone="soft" className="flex flex-col gap-1">
+              <KeyValue label="Member" value={approveTarget.memberName} />
+              <KeyValue
+                label="Amount"
+                value={<b>{formatNaira(approveTarget.amountKobo)}</b>}
+              />
+              <KeyValue
+                label="Destination"
+                value={`${approveTarget.bankName} · ${approveTarget.accountNumber}`}
+              />
+              <KeyValue label="Account name" value={approveTarget.accountName} />
+            </Card>
           </>
         )}
       </Modal>
 
-      {/* Reject member withdrawal modal */}
+      {/* Reject modal */}
       <Modal
-        open={!!rejectReq}
-        title={`Reject withdrawal for ${rejectReq?.memberName}`}
-        onClose={() => setRejectReq(null)}
+        open={!!rejectTarget}
+        title={`Reject withdrawal for ${rejectTarget?.memberName ?? ""}`}
+        onClose={() => setRejectTarget(null)}
         footer={
           <>
-            <Button variant="outline" onClick={() => setRejectReq(null)}>
+            <Button variant="outline" onClick={() => setRejectTarget(null)}>
               Cancel
             </Button>
             <Button
               variant="danger"
-              disabled={!rejectReason.trim()}
-              onClick={handleRejectMemberWithdrawal}
+              disabled={busyId === rejectTarget?.id}
+              onClick={() => void handleReject()}
             >
-              Reject request
+              {busyId === rejectTarget?.id
+                ? "Rejecting…"
+                : "Reject & refund wallet"}
             </Button>
           </>
         }
       >
+        <p className="text-sm font-semibold text-mute">
+          Rejecting immediately returns{" "}
+          <b className="text-ink">
+            {rejectTarget ? formatNaira(rejectTarget.amountKobo) : ""}
+          </b>{" "}
+          to the member’s available wallet balance and notifies them.
+        </p>
         <label className="flex flex-col gap-1.5 text-sm font-bold">
-          Reason for rejection
+          Reason (optional)
           <textarea
             rows={3}
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}
-            placeholder="e.g. Bank account verification pending"
+            placeholder="e.g. Account name does not match member record"
             className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
           />
         </label>
       </Modal>
 
-      {/* Fund central Paystack wallet modal */}
+      {/* Super Admin 2-step Release modal */}
+      <Modal
+        open={!!releaseTarget}
+        title={
+          releaseStep === 1
+            ? "Release payment · Step 1 of 2"
+            : "Release payment · Step 2 of 2"
+        }
+        onClose={() => !releaseBusy && setReleaseTarget(null)}
+        footer={
+          releaseStep === 1 ? (
+            <>
+              <Button
+                variant="outline"
+                disabled={releaseBusy}
+                onClick={() => setReleaseTarget(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={!releasePassword || releaseBusy}
+                onClick={() => void handleRequestReleaseCode()}
+              >
+                {releaseBusy ? "Sending code…" : "Send 6-digit release code"}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                variant="outline"
+                disabled={releaseBusy}
+                onClick={() => {
+                  setReleaseStep(1);
+                  setReleaseError(null);
+                }}
+              >
+                Back
+              </Button>
+              <Button
+                disabled={releaseCode.trim().length !== 6 || releaseBusy}
+                onClick={() => void handleConfirmRelease()}
+              >
+                {releaseBusy ? "Releasing transfer…" : "Confirm & release"}
+              </Button>
+            </>
+          )
+        }
+      >
+        {releaseTarget && (
+          <div className="flex flex-col gap-3.5">
+            <Card tone="soft" className="flex flex-col gap-1">
+              <KeyValue label="Member" value={releaseTarget.memberName} />
+              <KeyValue
+                label="Amount"
+                value={<b>{formatNaira(releaseTarget.amountKobo)}</b>}
+              />
+              <KeyValue
+                label="Destination"
+                value={`${releaseTarget.bankName} · ${releaseTarget.accountNumber}`}
+              />
+              <KeyValue label="Account name" value={releaseTarget.accountName} />
+              <KeyValue label="Reference" value={releaseTarget.reference} />
+            </Card>
+
+            {releaseStep === 1 ? (
+              <form
+                autoComplete="off"
+                className="flex flex-col gap-3.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (releasePassword.trim() && !releaseBusy) {
+                    void handleRequestReleaseCode();
+                  }
+                }}
+              >
+                <p className="text-sm font-semibold leading-relaxed text-mute">
+                  Re-enter your Super Admin password to receive a 6-digit
+                  one-time release code at your email address.
+                </p>
+                <TextField
+                  label="Your Super Admin password"
+                  name="admin-release-password"
+                  type={showPassword ? "text" : "password"}
+                  value={releasePassword}
+                  onChange={(e) => {
+                    setReleasePassword(e.target.value);
+                    setReleaseError(null);
+                  }}
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-1p-ignore="true"
+                  trailing={
+                    <button
+                      type="button"
+                      aria-label={
+                        showPassword ? "Hide password" : "Show password"
+                      }
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
+                    >
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  }
+                />
+              </form>
+            ) : (
+              <>
+                {releaseInfo && (
+                  <Banner tone="info" icon={<Check size={18} />}>
+                    {releaseInfo}
+                  </Banner>
+                )}
+                <p className="text-sm font-semibold leading-relaxed text-mute">
+                  Review the member and bank details in the email, then enter
+                  the 6-digit code below. Codes expire after 10 minutes (max 5
+                  attempts).
+                </p>
+                <TextField
+                  label="6-digit release code"
+                  inputMode="numeric"
+                  value={releaseCode}
+                  onChange={(e) => {
+                    setReleaseCode(
+                      e.target.value.replace(/\D/g, "").slice(0, 6),
+                    );
+                    setReleaseError(null);
+                  }}
+                  placeholder="123456"
+                />
+                <div className="flex items-center justify-between text-xs font-semibold text-mute">
+                  <span>Didn’t receive the email?</span>
+                  <button
+                    type="button"
+                    disabled={cooldown > 0 || releaseBusy || !releasePassword}
+                    onClick={() => void handleRequestReleaseCode()}
+                    className="font-bold text-brand hover:underline disabled:opacity-45"
+                  >
+                    {cooldown > 0
+                      ? `Resend in ${cooldown}s`
+                      : "Resend release code"}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {releaseError && (
+              <Banner tone="fail" icon={<X size={18} />}>
+                {releaseError}
+              </Banner>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* Central Paystack Wallet Modals */}
       <Modal
         open={fundOpen}
         title="Fund central Paystack wallet"
@@ -1099,7 +1610,7 @@ export function AdminWalletsPage() {
             <Button variant="outline" onClick={() => setFundOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={fundNaira <= 0} onClick={handleFund}>
+            <Button disabled={fundNaira <= 0} onClick={handleFundCentral}>
               {fundNaira > 0
                 ? `Fund ${formatNaira(fundKobo)}`
                 : "Fund wallet"}
@@ -1107,10 +1618,6 @@ export function AdminWalletsPage() {
           </>
         }
       >
-        <p className="text-sm font-semibold text-mute">
-          Add funds to your central Paystack wallet to cover member bank
-          withdrawal approvals and disbursements.
-        </p>
         <TextField
           label="Amount to fund (₦)"
           inputMode="numeric"
@@ -1146,13 +1653,12 @@ export function AdminWalletsPage() {
             rows={2}
             value={fundNote}
             onChange={(e) => setFundNote(e.target.value)}
-            placeholder="e.g. Funding for December 2026 member withdrawals"
+            placeholder="e.g. Funding for member withdrawals"
             className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
           />
         </label>
       </Modal>
 
-      {/* Admin withdraw to local bank modal */}
       <Modal
         open={withdrawOpen}
         title="Withdraw to local bank account"
@@ -1164,7 +1670,7 @@ export function AdminWalletsPage() {
             </Button>
             <Button
               disabled={withdrawNaira <= 0 || withdrawTooMuch}
-              onClick={handleWithdraw}
+              onClick={handleWithdrawCentral}
             >
               {withdrawNaira > 0 && !withdrawTooMuch
                 ? `Withdraw ${formatNaira(withdrawKobo)}`
@@ -1176,11 +1682,10 @@ export function AdminWalletsPage() {
         <Card tone="soft" className="flex flex-col gap-1">
           <KeyValue
             label="Available balance"
-            value={<b>{formatNaira(balanceKobo)}</b>}
+            value={<b>{formatNaira(availableBalanceKobo)}</b>}
           />
-          <KeyValue label="Sending to" value={maskAccount(bankAccount)} />
+          <KeyValue label="Sending to" value={formatBank(bankAccount)} />
           <KeyValue label="Account name" value={bankAccount.accountName} />
-          <KeyValue label="Transfer fee" value={formatNaira(0)} />
         </Card>
         <TextField
           label="Amount to withdraw (₦)"
@@ -1192,7 +1697,7 @@ export function AdminWalletsPage() {
           placeholder="e.g. 250000"
           error={
             withdrawTooMuch
-              ? `Amount exceeds available Paystack wallet balance (${formatNaira(balanceKobo)}).`
+              ? `Amount exceeds available balance (${formatNaira(availableBalanceKobo)}).`
               : undefined
           }
         />
@@ -1202,17 +1707,12 @@ export function AdminWalletsPage() {
             rows={2}
             value={withdrawNote}
             onChange={(e) => setWithdrawNote(e.target.value)}
-            placeholder="e.g. Settlement transfer to cooperative bank account"
+            placeholder="Optional transfer note"
             className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
           />
         </label>
-        <Banner tone="neutral" icon={<Landmark size={18} />}>
-          Funds will be transferred from your central Paystack wallet to{" "}
-          <b>{maskAccount(bankAccount)}</b>.
-        </Banner>
       </Modal>
 
-      {/* Change local bank account modal */}
       <Modal
         open={bankOpen}
         title="Update local bank account"
@@ -1239,7 +1739,6 @@ export function AdminWalletsPage() {
           label="Bank name"
           value={bankNameDraft}
           onChange={(e) => setBankNameDraft(e.target.value)}
-          placeholder="e.g. Zenith Bank"
         />
         <TextField
           label="Account number"
@@ -1248,50 +1747,12 @@ export function AdminWalletsPage() {
           onChange={(e) =>
             setAcctNumDraft(e.target.value.replace(/\D/g, "").slice(0, 10))
           }
-          placeholder="10-digit account number"
-          error={
-            acctNumDraft && acctNumDraft.replace(/\D/g, "").length !== 10
-              ? "Enter a 10-digit account number."
-              : undefined
-          }
         />
         <TextField
           label="Account name"
           value={acctNameDraft}
           onChange={(e) => setAcctNameDraft(e.target.value)}
-          placeholder="e.g. ICONIC WEALTH HUB COOPERATIVE"
         />
-      </Modal>
-
-      {/* Transaction receipt preview modal */}
-      <Modal
-        open={!!viewingTx}
-        title="Wallet transaction details"
-        onClose={() => setViewingTx(null)}
-        footer={
-          <Button variant="outline" onClick={() => setViewingTx(null)}>
-            Close
-          </Button>
-        }
-      >
-        {viewingTx && (
-          <Card tone="soft" className="flex flex-col gap-1">
-            <KeyValue label="Reference" value={viewingTx.reference} />
-            <KeyValue
-              label="Type"
-              value={`${viewingTx.kind} (${viewingTx.direction})`}
-            />
-            <KeyValue
-              label="Amount"
-              value={<b>{formatNaira(viewingTx.amountKobo)}</b>}
-            />
-            <KeyValue label="Channel" value={viewingTx.channel} />
-            <KeyValue label="Destination" value={viewingTx.destination} />
-            <KeyValue label="Status" value={viewingTx.status} />
-            <KeyValue label="Date" value={fmtDate(viewingTx.createdAt)} />
-            <KeyValue label="Note" value={viewingTx.note} />
-          </Card>
-        )}
       </Modal>
     </>
   );

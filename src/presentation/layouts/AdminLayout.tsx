@@ -427,7 +427,7 @@ export function AdminPageHeader({
               .join("")}
           </span>
           <span className="hidden flex-col text-left sm:flex">
-            <b className="text-[13px]">{admin.name}</b>
+            <b className="text-[13px]">{admin.email || admin.name}</b>
             <span className="text-[11px] font-semibold text-mute">
               {roleLabel(admin.role)}
             </span>

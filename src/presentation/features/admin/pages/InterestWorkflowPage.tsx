@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Check,
   ChevronDown,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  Trash2,
   X,
 } from "lucide-react";
 import type {
@@ -50,7 +51,6 @@ import {
   LoadingScreen,
   LoadingSpinner,
   Modal,
-  OpenDecisionTag,
   Pill,
   SelectField,
   TextField,
@@ -77,14 +77,11 @@ const NOTIFY_CHANNELS = {
   WhatsApp: "whatsapp",
 } as const satisfies Record<string, InterestNotifyChannel>;
 
-/** Both calculation responses are cached together, under one config key. */
-type InterestCalculationCache = {
+/** Both calculation responses paired together from a calculation run. */
+type InterestCalculationResult = {
   calculation: InterestWorkflow;
   entries: InterestCalculationEntries;
 };
-
-const interestCalculationKey = (id: string) =>
-  `iwh:interest-calculation:${encodeURIComponent(id || "current")}`;
 
 /**
  * A year route can be opened before a configuration exists. Once step 2 creates
@@ -117,55 +114,24 @@ function clearStoredConfigId(year: number) {
   }
 }
 
-function readCalculationCache(id: string): InterestCalculationCache | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(interestCalculationKey(id));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<InterestCalculationCache> | null;
-    const calculation = parsed?.calculation;
-    const entries = parsed?.entries;
-    if (
-      !calculation ||
-      typeof calculation !== "object" ||
-      calculation.calc !== true ||
-      typeof calculation.interestKobo !== "number" ||
-      typeof calculation.eligible !== "number" ||
-      !entries ||
-      typeof entries !== "object" ||
-      !Array.isArray(entries.entries) ||
-      !entries.summary ||
-      typeof entries.summary.interestKobo !== "number"
-    ) {
-      return null;
-    }
-    return parsed as InterestCalculationCache;
-  } catch {
-    return null;
-  }
-}
-
-function writeCalculationCache(id: string, cache: InterestCalculationCache) {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(
-      interestCalculationKey(id),
-      JSON.stringify(cache),
-    );
-  } catch {
-    // Storage can be disabled or full; the responses still drive the UI.
-  }
-}
-
-/** Keeps the maker's inputs while adopting the authoritative calculation totals. */
+/** Keeps the maker's inputs while adopting the authoritative calculation totals and unlocking Step 4. */
 function mergeCalculationResult(
   prev: InterestWorkflow,
   result: InterestWorkflow,
   entries?: InterestCalculationEntries,
 ): InterestWorkflow {
-  // The config id and savings year are not always the same value; prefer the
-  // year from the calculation period when the API did not return one directly.
   const periodYear = Number(result.start?.slice(0, 4));
+  const nextWizardStages = (result.wizardStages?.length
+    ? result.wizardStages
+    : prev.wizardStages
+  )?.map((s) => {
+    if (s.step <= 3) return { ...s, status: "completed" as const };
+    if (s.step === 4 && s.status === "pending") {
+      return { ...s, status: "current" as const };
+    }
+    return s;
+  });
+
   return {
     ...prev,
     year: periodYear || result.year || prev.year,
@@ -195,6 +161,7 @@ function mergeCalculationResult(
         "calculate",
       ]),
     ),
+    ...(nextWizardStages ? { wizardStages: nextWizardStages } : {}),
     calculationRunAt: result.calculationRunAt ?? prev.calculationRunAt,
     history: result.history?.length ? result.history : prev.history,
     selectedMemberIds: result.selectedMemberIds?.length
@@ -203,37 +170,19 @@ function mergeCalculationResult(
   };
 }
 
-/** Idempotency check so restoring a result cannot loop on every render. */
-function calculationFieldsMatch(
-  a: InterestWorkflow,
-  b: InterestWorkflow,
-): boolean {
-  return (
-    a.calc === b.calc &&
-    a.interestKobo === b.interestKobo &&
-    a.eligible === b.eligible &&
-    a.forfeited === b.forfeited &&
-    a.contributionsKobo === b.contributionsKobo &&
-    a.start === b.start &&
-    a.end === b.end &&
-    a.rate === b.rate &&
-    a.done === b.done &&
-    a.bands?.length === b.bands?.length
-  );
-}
-
-/** Avoids replacing the preview array when the cached rows are already shown. */
-function samePreviewRows(a: InterestCalcRow[], b: InterestCalcRow[]): boolean {
-  return (
-    a.length === b.length && a.every((row, i) => row.memberId === b[i].memberId)
-  );
-}
-
 type BandDraft = { min: string; max: string; rate: string };
 type PickerEligibility = "All" | Eligibility;
+const formatCommaDigits = (value: string) => {
+  const digits = value.replace(/\D/g, "");
+  if (!digits) return "";
+  return Number(digits).toLocaleString("en-NG");
+};
 const bandToDraft = (b: InterestBand): BandDraft => ({
-  min: String(Math.round(b.minKobo / 100)),
-  max: b.maxKobo == null ? "" : String(Math.round(b.maxKobo / 100)),
+  min: formatCommaDigits(String(Math.round(b.minKobo / 100))),
+  max:
+    b.maxKobo == null
+      ? ""
+      : formatCommaDigits(String(Math.round(b.maxKobo / 100))),
   rate: String(b.rate),
 });
 const rateLabel = (w: InterestWorkflow) =>
@@ -318,6 +267,7 @@ export function InterestWorkflowPage() {
   const [yearDetails, setYearDetails] =
     useState<ApiInterestYearDetails | null>(null);
   const { repos, clock } = useServices();
+  const navigate = useNavigate();
   const toast = useToast();
   const { session } = useAuth();
   const admin = session?.kind === "admin" ? session.admin : null;
@@ -352,7 +302,7 @@ export function InterestWorkflowPage() {
   });
   const [rateMode, setRateMode] = useState<InterestRateMode>("Fixed rate");
   const [bands, setBands] = useState<BandDraft[]>([
-    { min: "10000", max: "", rate: "" },
+    { min: "10,000", max: "", rate: "" },
   ]);
   const [rate, setRate] = useState("");
   const [rounding, setRounding] = useState("Nearest naira");
@@ -360,6 +310,7 @@ export function InterestWorkflowPage() {
   const [reason, setReason] = useState("");
   const [approveOpen, setApproveOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [channels, setChannels] = useState<Record<keyof typeof NOTIFY_CHANNELS, boolean>>({
     InApp: true,
     Email: true,
@@ -492,7 +443,7 @@ export function InterestWorkflowPage() {
     keepStage?: number,
   ) => {
     setW(d.workflow);
-    if (d.preview) setPreview(d.preview);
+    if (d.preview && d.preview.length > 0) setPreview(d.preview);
     setStage(keepStage ?? interestWizardProgress(d.workflow).stage);
     setPeriod({
       start: d.workflow.start,
@@ -504,7 +455,7 @@ export function InterestWorkflowPage() {
     setBands(
       d.workflow.bands?.length
         ? d.workflow.bands.map(bandToDraft)
-        : [{ min: "10000", max: "", rate: "" }],
+        : [{ min: "10,000", max: "", rate: "" }],
     );
     setRounding(d.workflow.rounding);
     setNote(d.workflow.note);
@@ -603,6 +554,7 @@ export function InterestWorkflowPage() {
 
   const reload = async (keepStage?: number) => {
     setLoading(true);
+    calculationFetchRef.current = null;
     try {
       let resolvedId = activeId;
       if (draftYear != null) {
@@ -684,52 +636,60 @@ export function InterestWorkflowPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repos, interestConfigIdValue]);
 
+  const entriesTargetId =
+    w && !w.closed && !yearDetails
+      ? (() => {
+          const progressDone = interestWizardProgress(w).done;
+          const ready =
+            w.calc ||
+            w.done >= 3 ||
+            progressDone >= 3 ||
+            LOCKED.includes(w.status);
+          if (!ready) return null;
+          const key = w.id || activeId;
+          return key && !/^\d{4}$/.test(String(key)) ? String(key) : null;
+        })()
+      : null;
+
   /**
-   * Whenever the calculation stage is already complete, show the stored
-   * calculation + entries. If they were never stored, rerun both endpoints once
-   * and cache the pair under the same object.
-   * Skip this when rendering the read-only Interest Details view (`w.closed` or `yearDetails`).
+   * Whenever the calculation stage has already been run on the server, load
+   * the read-only entries preview (`GET /admin/interest/{id}/entries`).
+   * Never auto-trigger `POST /calculate` on mount (checkers or returning
+   * makers should see the stored server breakdown without mutating anything).
    */
   useEffect(() => {
-    if (!w || w.closed || yearDetails || w.done < 3) return;
-    const key = activeId || String(w.year);
-    const stored = readCalculationCache(key);
-    if (stored) {
-      const expected = mergeCalculationResult(
-        w,
-        stored.calculation,
-        stored.entries,
-      );
-      const needsWorkflow = !calculationFieldsMatch(w, expected);
-      if (needsWorkflow) setW(expected);
-      if (needsWorkflow || !samePreviewRows(preview, stored.entries.entries)) {
-        setPreview(stored.entries.entries);
-      }
-      return;
-    }
-    if (calculationFetchRef.current === key) return;
-    calculationFetchRef.current = key;
-    setBusy(true);
+    if (!entriesTargetId) return;
+    let live = true;
     repos.admin
-      .runInterestCalculation(key)
-      .then((calculation) =>
-        repos.admin.getInterestEntries(key).then((entries) => ({
-          calculation,
-          entries,
-        })),
-      )
-      .then((cache) => {
-        writeCalculationCache(key, cache);
+      .getInterestEntries(entriesTargetId)
+      .then((entries) => {
+        if (!live) return;
+        const computedContributions = entries.entries
+          .filter((e) => e.eligible)
+          .reduce((sum, e) => sum + e.contributionsKobo, 0);
+        const resolvedContributions =
+          entries.summary.eligibleContributionsKobo || computedContributions;
+        setPreview(entries.entries);
         setW((prev) =>
           prev
-            ? mergeCalculationResult(prev, cache.calculation, cache.entries)
-            : cache.calculation,
+            ? {
+                ...prev,
+                eligible: entries.summary.eligible || prev.eligible,
+                forfeited: entries.summary.forfeited ?? prev.forfeited,
+                contributionsKobo:
+                  resolvedContributions || prev.contributionsKobo,
+                interestKobo: entries.summary.interestKobo || prev.interestKobo,
+              }
+            : prev,
         );
-        setPreview(cache.entries.entries);
       })
-      .catch((e) => toast((e as Error).message))
-      .finally(() => setBusy(false));
-  }, [w, preview, activeId, repos, toast]);
+      .catch(() => {
+        // If entries aren't available yet, keep whatever summary the config returned.
+      });
+    return () => {
+      live = false;
+    };
+  }, [entriesTargetId, w?.calculationRunAt, w?.status, repos.admin]);
 
   const audit = (
     action: string,
@@ -1151,8 +1111,25 @@ export function InterestWorkflowPage() {
   const isMaker =
     Boolean(admin?.id && makerIds.includes(admin.id)) ||
     makerNames.includes(normalizedAdminName);
+  const isReturner =
+    w.status === "Returned" &&
+    !isMaker &&
+    (Boolean(admin?.id && w.reviewedBy?.id === admin.id) ||
+      Boolean(
+        w.reviewedBy?.name &&
+          w.reviewedBy.name.trim().toLowerCase() === normalizedAdminName,
+      ) ||
+      Boolean(
+        w.checker && w.checker.trim().toLowerCase() === normalizedAdminName,
+      ));
   /** ADM-16/17: a different Super Admin checks. Makers never check their own request. */
   const canCheck = isSuper && !isMaker;
+  const existingConfigId =
+    w.id && !/^\d{4}$/.test(String(w.id))
+      ? String(w.id)
+      : activeId && !/^\d{4}$/.test(String(activeId))
+        ? String(activeId)
+        : null;
 
   const savePeriod = () => {
     if (
@@ -1161,6 +1138,14 @@ export function InterestWorkflowPage() {
       !config.contribution_close
     ) {
       toast("Please fill in all missing details in Step 1 before continuing.");
+      return;
+    }
+    if (config.savings_end < config.savings_start) {
+      toast("Savings end date must be after the savings start date.");
+      return;
+    }
+    if (config.contribution_close < config.savings_end) {
+      toast("Contributions close date cannot be before the savings end date.");
       return;
     }
     setStage(2);
@@ -1294,81 +1279,110 @@ export function InterestWorkflowPage() {
       }
     }
 
+    const fullPayload = {
+      ...buildInterestConfigPayload(),
+      rate: rateMode === "Fixed rate" ? fixedRate : Number(bands[0]?.rate || 0),
+    };
+    const isUpdating = Boolean(
+      existingConfigId && repos.admin.updateInterestConfig,
+    );
+
     run(
-      () =>
-        repos.admin.createInterestConfig({
-          ...buildInterestConfigPayload(),
-          rate:
-            rateMode === "Fixed rate" ? fixedRate : Number(bands[0]?.rate || 0),
-        }),
+      () => {
+        if (existingConfigId && repos.admin.updateInterestConfig) {
+          const { year: _ignoredYear, ...patchPayload } = fullPayload;
+          return repos.admin.updateInterestConfig(
+            existingConfigId,
+            patchPayload,
+          );
+        }
+        return repos.admin.createInterestConfig(fullPayload);
+      },
       (result) => {
-        const created = result as InterestWorkflow | undefined;
-        if (!created) {
+        const saved = result as InterestWorkflow | undefined;
+        if (!saved) {
           setStage(3);
           return;
         }
-        // Adopt the server record so every later endpoint uses the real config
-        // id, while keeping step 1/2 inputs and advancing to Calculation.
-        const createdId = created.id ? String(created.id) : null;
-        setW((prev) => ({
-          ...(prev ?? createDraftWorkflow()),
-          ...created,
-          year:
-            created.year ||
-            prev?.year ||
-            draftYear ||
-            new Date().getFullYear(),
-          start: created.start || config.savings_start,
-          end: created.end || config.savings_end,
-          close: created.close || config.contribution_close,
-          rate: created.rate ?? prev?.rate ?? fixedRate,
-          done: Math.max(prev?.done ?? 0, 2),
-          stage: 3,
-        }));
-        if (createdId) {
-          setActiveId(createdId);
-          if (draftYear != null) writeStoredConfigId(draftYear, createdId);
+        const savedId = saved.id ? String(saved.id) : existingConfigId;
+        // Rules changed: reset preview so Step 3 prompts fresh calculation
+        if (isUpdating) {
+          setPreview([]);
+          calculationFetchRef.current = null;
+        }
+        setW((prev) => {
+          const base = prev ?? createDraftWorkflow();
+          const nextWizardStages = (saved.wizardStages?.length
+            ? saved.wizardStages
+            : base.wizardStages
+          )?.map((s) => {
+            if (s.step <= 2) return { ...s, status: "completed" as const };
+            if (s.step === 3) return { ...s, status: "current" as const };
+            if (isUpdating && s.step >= 4)
+              return { ...s, status: "pending" as const };
+            return s;
+          });
+          return {
+            ...base,
+            ...saved,
+            id: savedId ?? base.id,
+            year:
+              saved.year ||
+              prev?.year ||
+              draftYear ||
+              new Date().getFullYear(),
+            start: saved.start || config.savings_start,
+            end: saved.end || config.savings_end,
+            close: saved.close || config.contribution_close,
+            rate: saved.rate ?? (rateMode === "Fixed rate" ? fixedRate : prev?.rate ?? null),
+            rateMode,
+            bands: rateMode === "Contribution ranges" ? parsedBands : [],
+            calc: isUpdating ? false : saved.calc,
+            done: isUpdating ? 2 : Math.max(prev?.done ?? 0, saved.done, 2),
+            stage: 3,
+            ...(nextWizardStages ? { wizardStages: nextWizardStages } : {}),
+          };
+        });
+        if (savedId) {
+          setActiveId(savedId);
+          if (draftYear != null) writeStoredConfigId(draftYear, savedId);
         }
         setStage(3);
       },
-      "Configuration saved.",
-      // The new id is adopted above; reloading the old year id would 404.
+      isUpdating ? "Configuration updated." : "Configuration saved.",
       { reloadAfter: false },
     );
   };
   const calculate = () =>
     run(
-      () =>
-        repos.admin
-          .runInterestCalculation(activeId)
+      () => {
+        const idToRun = existingConfigId ?? activeId;
+        return repos.admin
+          .runInterestCalculation(idToRun)
           .then((calculation) =>
-            repos.admin
-              .getInterestEntries(activeId)
-              .then((entries) => {
-                const cache = { calculation, entries };
-                writeCalculationCache(activeId, cache);
-                calculationFetchRef.current = activeId;
-                return cache;
-              }),
-          ),
+            repos.admin.getInterestEntries(idToRun).then((entries) => {
+              calculationFetchRef.current = `${idToRun}:${calculation.calculationRunAt ?? Date.now()}`;
+              return { calculation, entries } satisfies InterestCalculationResult;
+            }),
+          );
+      },
       (result) => {
-        // Both responses are returned together; adopt them instead of a
-        // follow-up GET that may not carry the fresh totals or member rows.
-        const cache = result as InterestCalculationCache | undefined;
-        if (!cache) {
-          setStage(4);
+        // Stay on Step 3 so the admin can inspect KPIs and member rows,
+        // while immediately unlocking Step 4 in the stepper & showing Continue.
+        const calcResult = result as InterestCalculationResult | undefined;
+        if (!calcResult) {
           return;
         }
         applyWorkflow(
           {
             workflow: mergeCalculationResult(
               w,
-              cache.calculation,
-              cache.entries,
+              calcResult.calculation,
+              calcResult.entries,
             ),
-            preview: cache.entries.entries,
+            preview: calcResult.entries.entries,
           },
-          4,
+          3,
         );
       },
       "Calculation complete.",
@@ -1486,6 +1500,20 @@ export function InterestWorkflowPage() {
     );
   };
 
+  const handleDeleteDraft = () => {
+    if (!existingConfigId || !repos.admin.deleteInterestConfig) return;
+    run(
+      () => repos.admin.deleteInterestConfig!(existingConfigId),
+      () => {
+        clearStoredConfigId(w.year);
+        setDeleteOpen(false);
+        navigate(paths.admin.interest, { replace: true });
+      },
+      `Draft interest configuration for ${w.year} deleted.`,
+      { reloadAfter: false },
+    );
+  };
+
   // `wizard_stages` drives the stepper's labels and pending/current/completed
   // state; local navigation may still move the current marker forward.
   const wizardSteps = interestWizardSteps(w);
@@ -1504,6 +1532,22 @@ export function InterestWorkflowPage() {
           </span>
         }
         back={paths.admin.interest}
+        actions={
+          existingConfigId &&
+          w.status === "Draft" &&
+          repos.admin.deleteInterestConfig ? (
+            <Button
+              size="sm"
+              variant="outline"
+              className="text-fail"
+              icon={<Trash2 size={15} />}
+              disabled={busy}
+              onClick={() => setDeleteOpen(true)}
+            >
+              Delete draft
+            </Button>
+          ) : undefined
+        }
       />
       <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-8">
@@ -1513,7 +1557,12 @@ export function InterestWorkflowPage() {
             const current =
               !completed && (s.status === "current" || n === stage);
             const viewing = n === stage;
-            const openable = completed || current || (n === 7 && batchCreated);
+            const openable =
+              completed ||
+              current ||
+              (n === 4 && calculationDone) ||
+              (n === 7 && batchCreated) ||
+              (n === 8 && (w.notified || stepDone(7)));
             return (
               <button
                 key={s.key || n}
@@ -1569,20 +1618,24 @@ export function InterestWorkflowPage() {
                 }
               />
             </div>
-            {!locked && !stepDone(1) && (
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <span />
+              {!locked ? (
                 <Button size="md" disabled={busy} onClick={savePeriod}>
                   Save and continue
                 </Button>
-              </div>
-            )}
+              ) : (
+                <Button size="md" variant="outline" onClick={() => setStage(2)}>
+                  Next: Rule configuration
+                </Button>
+              )}
+            </div>
           </Card>
         )}
 
         {stage === 2 && (
           <Card className="flex w-full flex-col gap-4">
             <h2 className="text-base font-extrabold">Rule configuration</h2>
-            <div className="grid gap-4 md:grid-cols-3"></div>
             <div className="flex flex-col gap-2">
               <span className="text-sm font-bold">Interest rate structure</span>
               <Chips<InterestRateMode>
@@ -1635,11 +1688,12 @@ export function InterestWorkflowPage() {
                 {bands.map((b, i) => (
                   <div
                     key={i}
-                    className="grid gap-3 rounded-2xl border-[1.5px] border-line bg-soft p-3 sm:grid-cols-[1fr_1fr_0.85fr_auto] sm:items-end"
+                    className="grid gap-3 rounded-2xl border-[1.5px] border-line bg-soft p-3.5 sm:grid-cols-[1fr_1fr_0.85fr_auto] sm:items-start"
                   >
                     <TextField
                       label="From (₦)"
                       inputMode="numeric"
+                      placeholder="e.g. 120,001"
                       value={i === 0 ? "10,000" : b.min}
                       hint={i === 0 ? "Lowest amount" : undefined}
                       disabled={locked || i === 0}
@@ -1647,7 +1701,7 @@ export function InterestWorkflowPage() {
                         setBands((prev) =>
                           prev.map((x, k) =>
                             k === i
-                              ? { ...x, min: e.target.value.replace(/\D/g, "") }
+                              ? { ...x, min: formatCommaDigits(e.target.value) }
                               : x,
                           ),
                         )
@@ -1665,7 +1719,7 @@ export function InterestWorkflowPage() {
                         setBands((prev) =>
                           prev.map((x, k) =>
                             k === i
-                              ? { ...x, max: e.target.value.replace(/\D/g, "") }
+                              ? { ...x, max: formatCommaDigits(e.target.value) }
                               : x,
                           ),
                         )
@@ -1680,27 +1734,37 @@ export function InterestWorkflowPage() {
                       onChange={(e) =>
                         setBands((prev) =>
                           prev.map((x, k) =>
-                            k === i ? { ...x, rate: e.target.value } : x,
+                            k === i
+                              ? {
+                                  ...x,
+                                  rate: e.target.value
+                                    .replace(/[^\d.]/g, "")
+                                    .replace(/(\..*)\./g, "$1"),
+                                }
+                              : x,
                           ),
                         )
                       }
                     />
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={locked || bands.length === 1}
-                      onClick={() =>
-                        setBands((prev) =>
-                          prev
-                            .filter((_, k) => k !== i)
-                            .map((x, k) =>
-                              k === 0 ? { ...x, min: "10000" } : x,
-                            ),
-                        )
-                      }
-                    >
-                      Remove
-                    </Button>
+                    <div className="sm:pt-[26px]">
+                      <Button
+                        variant="outline"
+                        size="md"
+                        className="w-full sm:w-auto"
+                        disabled={locked || bands.length === 1}
+                        onClick={() =>
+                          setBands((prev) =>
+                            prev
+                              .filter((_, k) => k !== i)
+                              .map((x, k) =>
+                                k === 0 ? { ...x, min: "10,000" } : x,
+                              ),
+                          )
+                        }
+                      >
+                        Remove
+                      </Button>
+                    </div>
                   </div>
                 ))}
                 <p className="text-[13px] font-semibold leading-relaxed text-mute">
@@ -1843,21 +1907,27 @@ export function InterestWorkflowPage() {
               A month that closes with nothing saved forfeits interest unless a
               Super Admin approves an exception.
             </p>
-            <div className="flex flex-wrap gap-2">
-              <OpenDecisionTag code="OD-11">
-                Interest eligibility
-              </OpenDecisionTag>
-              <OpenDecisionTag code="OD-14">
-                Interest calculation
-              </OpenDecisionTag>
-            </div>
-            {!locked && !stepDone(2) && (
-              <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <Button
+                size="md"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setStage(1)}
+              >
+                Back
+              </Button>
+              {!locked ? (
                 <Button size="md" disabled={busy} onClick={saveRules}>
-                  Save and continue
+                  {existingConfigId
+                    ? "Save changes & continue"
+                    : "Save and continue"}
                 </Button>
-              </div>
-            )}
+              ) : (
+                <Button size="md" variant="outline" onClick={() => setStage(3)}>
+                  Next: Calculation
+                </Button>
+              )}
+            </div>
           </Card>
         )}
 
@@ -1928,21 +1998,31 @@ export function InterestWorkflowPage() {
                     <>
                       <Percent size={28} className="text-mute" />
                       <b className="text-ink">
-                        Ready to calculate at {w.rate ?? "—"}%
+                        Ready to calculate at {rateLabel(w)}
                       </b>
                       <span className="text-sm font-semibold">
                         Applies the rules to every member’s {w.year}{" "}
                         contributions.
                       </span>
-                      {!locked && !stepDone(3) && (
+                      <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
                         <Button
                           size="md"
-                          disabled={busy || !hasRates}
-                          onClick={calculate}
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => setStage(2)}
                         >
-                          Run calculation
+                          Back to rules
                         </Button>
-                      )}
+                        {!locked && (
+                          <Button
+                            size="md"
+                            disabled={busy || !hasRates}
+                            onClick={calculate}
+                          >
+                            Run calculation
+                          </Button>
+                        )}
+                      </div>
                     </>
                   )}
                 </div>
@@ -2044,13 +2124,23 @@ export function InterestWorkflowPage() {
                       breakdown was provided for this run.
                     </p>
                   )}
-                  {!locked && !stepDone(3) && (
-                    <div>
-                      <Button size="md" onClick={() => setStage(4)}>
-                        Save and continue
-                      </Button>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <Button
+                      size="md"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setStage(2)}
+                    >
+                      Back to rules
+                    </Button>
+                    <Button
+                      size="md"
+                      disabled={busy}
+                      onClick={() => setStage(4)}
+                    >
+                      Continue to review
+                    </Button>
+                  </div>
                 </>
               )}
             </Card>
@@ -2073,6 +2163,12 @@ export function InterestWorkflowPage() {
                   ],
                   ["Eligible", w.eligible.toLocaleString()],
                   ["Forfeited", String(w.forfeited)],
+                  [
+                    "Eligible contributions",
+                    w.contributionsKobo
+                      ? formatNaira(w.contributionsKobo)
+                      : "—",
+                  ],
                   ["Total interest", formatNaira(w.interestKobo)],
                 ].map(([k, v]) => (
                   <div
@@ -2103,16 +2199,28 @@ export function InterestWorkflowPage() {
                 </label>
               </div>
             </div>
-            {stepDone(4) && !stepDone(5) ? (
+            {awaitingApproval ? (
               <Banner tone="info" icon={<Clock size={20} />}>
                 Submitted by{" "}
                 {w.submittedBy?.name ?? w.maker ?? "an administrator"} and
                 awaiting approval.
               </Banner>
+            ) : isReturner ? (
+              <Banner tone="neutral" icon={<Clock size={20} />}>
+                You returned this configuration to the maker. Only the maker can
+                update and resubmit it for approval.
+              </Banner>
             ) : (
-              !locked &&
-              !stepDone(4) && (
-                <div>
+              !locked && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <Button
+                    size="md"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => setStage(3)}
+                  >
+                    Back to calculation
+                  </Button>
                   <Button
                     size="md"
                     disabled={busy || !calculationDone}
@@ -2127,60 +2235,121 @@ export function InterestWorkflowPage() {
         )}
 
         {stage === 5 && (
-          <Card className="flex w-full flex-col items-start gap-3">
-            <h2 className="text-base font-extrabold">Approval</h2>
-            {w.status === "Approved" ? (
+          <Card className="flex w-full flex-col gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="text-base font-extrabold">Approval</h2>
+                <p className="text-xs font-semibold text-mute">
+                  Prepared by{" "}
+                  <b className="text-ink">
+                    {w.submittedBy?.name ?? w.maker ?? "Administrator"}
+                  </b>
+                  {w.submittedAt
+                    ? ` · Submitted ${formatApprovalDate(w.submittedAt)}`
+                    : ""}
+                </p>
+              </div>
+              <Pill tone={STATUS_TONE[w.status]}>
+                {w.statusLabel || w.status}
+              </Pill>
+            </div>
+
+            {w.status === "Approved" || w.status === "Paid out" ? (
               <Banner tone="info" icon={<Check size={20} />}>
                 Approved by {w.checker ?? w.reviewedBy?.name ?? "the checker"}{" "}
                 on {formatApprovalDate(w.approvedAt ?? w.reviewedAt)}.
-              </Banner>
-            ) : isMaker ? (
-              <Banner tone="neutral">
-                You prepared this request. Another Super Admin must approve or
-                return it — makers cannot check their own work.
               </Banner>
             ) : !awaitingApproval ? (
               <p className="text-sm font-semibold text-mute">
                 Submit the configuration for approval first (stage 4).
               </p>
-            ) : canCheck && !stepDone(5) ? (
-              <>
-                <p className="text-sm font-semibold">
-                  Rate {rateLabel(w)} · total interest{" "}
-                  {formatNaira(w.interestKobo)} · {w.eligible.toLocaleString()}{" "}
-                  eligible.
-                </p>
-                {w.rateMode === "Contribution ranges" && (
-                  <BandSummary bands={w.bands ?? []} />
-                )}
-                {w.note && (
-                  <p className="text-sm text-mute">Maker’s note: {w.note}</p>
-                )}
-                <div className="flex flex-wrap gap-2.5">
-                  <Button size="md" onClick={() => setApproveOpen(true)}>
-                    Approve configuration
-                  </Button>
-                  <Button
-                    size="md"
-                    variant="outline"
-                    onClick={() => setReturnOpen(true)}
-                  >
-                    Return to maker
-                  </Button>
-                  <Button
-                    size="md"
-                    variant="outline"
-                    onClick={() => setStage(3)}
-                  >
-                    Review calculation
-                  </Button>
-                </div>
-              </>
             ) : (
-              <Banner tone="neutral">
-                Only a different Super Admin can approve or return this
-                configuration.
-              </Banner>
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Kpi
+                    label="Rate structure"
+                    value={rateLabel(w)}
+                    note={
+                      w.scope === "Selected members"
+                        ? `${w.selectedMemberIds.length} selected`
+                        : "All eligible members"
+                    }
+                  />
+                  <Kpi
+                    label="Eligible members"
+                    value={w.eligible.toLocaleString()}
+                    note={`${w.forfeited.toLocaleString()} forfeited`}
+                  />
+                  <Kpi
+                    label="Eligible contributions"
+                    value={
+                      w.contributionsKobo
+                        ? formatNaira(w.contributionsKobo)
+                        : "—"
+                    }
+                  />
+                  <Kpi
+                    label="Total interest"
+                    value={formatNaira(w.interestKobo)}
+                    tone="good"
+                  />
+                </div>
+
+                {w.rateMode === "Contribution ranges" &&
+                  (w.bands ?? []).length > 0 && (
+                    <div className="flex flex-col gap-1.5">
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-mute">
+                        Contribution ranges
+                      </span>
+                      <BandSummary bands={w.bands ?? []} />
+                    </div>
+                  )}
+
+                {w.note && (
+                  <Card tone="soft" className="flex flex-col gap-1 p-4">
+                    <span className="text-xs font-extrabold uppercase tracking-wide text-mute">
+                      Maker’s note
+                    </span>
+                    <p className="text-sm font-semibold leading-relaxed text-ink">
+                      {w.note}
+                    </p>
+                  </Card>
+                )}
+
+                {isMaker ? (
+                  <Banner tone="neutral">
+                    You prepared this request. Another Super Admin must approve
+                    or return it — makers cannot check their own work.
+                  </Banner>
+                ) : canCheck ? (
+                  <div className="flex flex-wrap items-center gap-2.5 border-t border-line pt-4">
+                    <Button size="md" onClick={() => setApproveOpen(true)}>
+                      Approve configuration
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="outline"
+                      className="text-fail"
+                      onClick={() => setReturnOpen(true)}
+                    >
+                      Return to maker
+                    </Button>
+                    <Button
+                      size="md"
+                      variant="outline"
+                      className="sm:ml-auto"
+                      onClick={() => setStage(3)}
+                    >
+                      Review calculation
+                    </Button>
+                  </div>
+                ) : (
+                  <Banner tone="neutral">
+                    Only a different Super Admin can approve or return this
+                    configuration.
+                  </Banner>
+                )}
+              </>
             )}
           </Card>
         )}
@@ -2219,6 +2388,25 @@ export function InterestWorkflowPage() {
                                   ...prev,
                                   done: Math.max(prev.done, 6),
                                   ...(realId ? { batchId: realId } : {}),
+                                  ...(prev.wizardStages
+                                    ? {
+                                        wizardStages: prev.wizardStages.map(
+                                          (s) =>
+                                            s.step <= 6
+                                              ? {
+                                                  ...s,
+                                                  status: "completed" as const,
+                                                }
+                                              : s.step === 7 &&
+                                                  s.status === "pending"
+                                                ? {
+                                                    ...s,
+                                                    status: "current" as const,
+                                                  }
+                                                : s,
+                                        ),
+                                      }
+                                    : {}),
                                 }
                               : prev,
                           );
@@ -2282,9 +2470,18 @@ export function InterestWorkflowPage() {
               ))}
             </div>
             {w.notified ? (
-              <Banner tone="info" icon={<Check size={20} />}>
-                Members have been notified.
-              </Banner>
+              <div className="flex flex-col items-start gap-3">
+                <Banner tone="info" icon={<Check size={20} />}>
+                  Members have been notified.
+                </Banner>
+                <Button
+                  size="md"
+                  variant="outline"
+                  onClick={() => setStage(8)}
+                >
+                  View history
+                </Button>
+              </div>
             ) : !stepDone(7) ? (
               <div>
                 <Button size="md" disabled={busy} onClick={notify}>
@@ -2385,6 +2582,32 @@ export function InterestWorkflowPage() {
             className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
           />
         </label>
+      </Modal>
+
+      <Modal
+        open={deleteOpen}
+        title={`Delete ${w.year} draft configuration?`}
+        onClose={() => setDeleteOpen(false)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDeleteOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={handleDeleteDraft}
+            >
+              {busy ? "Deleting…" : "Delete draft"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm font-semibold leading-relaxed text-[#474252]">
+          This permanently removes the draft interest configuration for savings
+          year <b>{w.year}</b> and its preview calculation. You can start a new
+          configuration for {w.year} at any time.
+        </p>
       </Modal>
 
       <Modal
