@@ -26,6 +26,7 @@ import {
   TextField,
 } from "../../../design-system";
 import { paths } from "../../../routes/paths";
+import { BankSelect } from "../components/BankSelect";
 
 const CHANGE_OPTIONS: ChangeField[] = [
   "Phone number",
@@ -444,11 +445,11 @@ export function ProfilePage() {
         />
         {isPayoutReq ? (
           <>
-            <SelectField
+            <BankSelect
               label="New bank"
               value={reqBankCode}
-              onChange={(e) => setReqBankCode(e.target.value)}
-              options={banks.map((b) => ({ value: b.code, label: b.name }))}
+              onChange={setReqBankCode}
+              banks={banks}
               placeholder={
                 banks.length
                   ? "Select your bank"

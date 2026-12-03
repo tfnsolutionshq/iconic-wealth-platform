@@ -3,7 +3,8 @@ import { Lock, RefreshCw, Users } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
 import { useServices } from '../../../contexts/ServicesContext';
 import { useToast } from '../../../contexts/ToastContext';
-import { Banner, Button, Modal, SelectField, TextField } from '../../../design-system';
+import { Banner, Button, Modal, TextField } from '../../../design-system';
+import { BankSelect } from './BankSelect';
 import type { Bank } from '@/domain/entities';
 import { DEFAULT_SETTINGS, formatNaira, minimumFor, naira, parseNairaInput, validateTarget } from '@/domain/rules';
 
@@ -46,7 +47,7 @@ export function OnboardingModal({ onDone }: { onDone?: () => void }) {
         const payoutAccount = await repos.payout.savePayoutAccount(member.id, { bankCode: bank, bankName, accountNumber: acct });
         updateMember({ ...member, payoutAccount, onboarding: 'Target' }); toast('Payout details saved.'); })}>Save and continue</Button>}>
       <p className="text-sm text-mute">Step 1 of 2 · Your savings and any interest are paid to this account on payout day. Required before you can save.</p>
-      <SelectField label="Bank" value={bank} onChange={e => setBank(e.target.value)} options={banks.map(b => ({ value: b.code, label: b.name }))}
+      <BankSelect label="Bank" value={bank} onChange={setBank} banks={banks}
         placeholder={banks.length ? 'Select your bank' : banksError ? 'Banks unavailable' : 'Loading banks…'} disabled={!banks.length || banksLoading} error={banksError || undefined} />
       {banksError && (
         <Button variant="outline" size="sm" className="self-start" disabled={banksLoading} icon={<RefreshCw size={14} />}

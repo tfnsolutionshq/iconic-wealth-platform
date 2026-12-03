@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -10,10 +9,8 @@ import {
   Eye,
   EyeOff,
   KeyRound,
-  Landmark,
   LoaderCircle,
   Lock,
-  Plus,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -28,7 +25,7 @@ import type {
   PageMeta,
 } from "@/domain/repositories";
 import { ApiError } from "@/data/api/httpClient";
-import { formatNaira, naira } from "@/domain/rules";
+import { formatNaira } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -36,13 +33,12 @@ import {
   Banner,
   Button,
   Card,
+  Chips,
   DataTable,
   KeyValue,
-  Kpi,
   LoadingScreen,
   Modal,
   Pill,
-  SelectField,
   TextField,
   cn,
 } from "../../../design-system";
@@ -51,33 +47,16 @@ import { downloadCsv } from "../../../utils/csv";
 
 type QueueStatusFilter =
   | "open"
-  | "requested"
   | "approved"
   | "processing"
   | "paid"
   | "rejected"
   | "failed"
   | "reversed"
-  | "cancelled"
   | "all";
-
-interface AdminBankAccount {
-  bankName: string;
-  accountNumber: string;
-  accountName: string;
-}
-
-const INITIAL_BANK: AdminBankAccount = {
-  bankName: "Zenith Bank",
-  accountNumber: "1018473910",
-  accountName: "ICONIC WEALTH HUB COOPERATIVE",
-};
-
-const QUICK_AMOUNTS = [100_000, 500_000, 1_000_000, 2_500_000] as const;
 
 const STATUS_FILTERS: { value: QueueStatusFilter; label: string }[] = [
   { value: "open", label: "Open" },
-  { value: "requested", label: "Awaiting review" },
   { value: "approved", label: "Awaiting release" },
   { value: "processing", label: "Processing" },
   { value: "paid", label: "Paid" },
@@ -207,9 +186,6 @@ const isHoldActive = (iso?: string | null) => {
   return !Number.isNaN(t) && t > Date.now();
 };
 
-const formatBank = (acct: AdminBankAccount) =>
-  `${acct.bankName} · ${acct.accountNumber}`;
-
 export function AdminWalletsPage() {
   const { session } = useAuth();
   const { repos } = useServices();
@@ -269,19 +245,6 @@ export function AdminWalletsPage() {
   );
   const [balanceLoading, setBalanceLoading] = useState(true);
   const [balanceError, setBalanceError] = useState<string | null>(null);
-  const [bankAccount, setBankAccount] =
-    useState<AdminBankAccount>(INITIAL_BANK);
-  const [fundOpen, setFundOpen] = useState(false);
-  const [fundAmount, setFundAmount] = useState("");
-  const [fundChannel, setFundChannel] = useState("Paystack · Bank transfer");
-  const [fundNote, setFundNote] = useState("");
-  const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [withdrawAmount, setWithdrawAmount] = useState("");
-  const [withdrawNote, setWithdrawNote] = useState("");
-  const [bankOpen, setBankOpen] = useState(false);
-  const [bankNameDraft, setBankNameDraft] = useState(INITIAL_BANK.bankName);
-  const [acctNumDraft, setAcctNumDraft] = useState(INITIAL_BANK.accountNumber);
-  const [acctNameDraft, setAcctNameDraft] = useState(INITIAL_BANK.accountName);
 
   // Debounce search
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -590,16 +553,12 @@ export function AdminWalletsPage() {
 
   // KPI metrics from GET /admin/wallet-withdrawals meta.counts & meta.amounts
   const counts = useMemo(() => {
-    const requested = rows.filter((r) => r.status === "requested");
     const approved = rows.filter((r) => r.status === "approved");
     const processing = rows.filter((r) => r.status === "processing");
     const paid = rows.filter((r) => r.status === "paid");
+    const failed = rows.filter((r) => r.status === "failed");
     const attention = rows.filter((r) => r.needsAttention);
     return {
-      requestedCount: summary?.counts.requested ?? requested.length,
-      requestedSum:
-        summary?.amountsKobo.requested ??
-        requested.reduce((s, r) => s + r.amountKobo, 0),
       approvedCount: summary?.counts.approved ?? approved.length,
       approvedSum:
         summary?.amountsKobo.approved ??
@@ -612,6 +571,10 @@ export function AdminWalletsPage() {
       paidSum:
         summary?.amountsKobo.paid ??
         paid.reduce((s, r) => s + r.amountKobo, 0),
+      failedCount: summary?.counts.failed ?? failed.length,
+      failedSum:
+        summary?.amountsKobo.failed ??
+        failed.reduce((s, r) => s + r.amountKobo, 0),
       attentionCount: attention.length,
     };
   }, [rows, summary]);
@@ -619,49 +582,11 @@ export function AdminWalletsPage() {
   const firstRow = meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
   const lastRow = Math.min(meta.total, meta.current_page * meta.per_page);
 
-  // Central Paystack wallet handlers (UI-ready, awaiting client directive for live endpoints)
-  const availableBalanceKobo = centralBalanceKobo ?? 0;
-  const fundNaira = Number(fundAmount.replace(/[^\d.]/g, "")) || 0;
-  const fundKobo = naira(fundNaira);
-  const withdrawNaira = Number(withdrawAmount.replace(/[^\d.]/g, "")) || 0;
-  const withdrawKobo = naira(withdrawNaira);
-  const withdrawTooMuch = withdrawKobo > availableBalanceKobo;
-
-  const handleFundCentral = () => {
-    if (fundNaira <= 0) return;
-    setCentralBalanceKobo((b) => (b ?? 0) + fundKobo);
-    toast(`Paystack wallet funded with ${formatNaira(fundKobo)}.`);
-    setFundOpen(false);
-  };
-
-  const handleWithdrawCentral = () => {
-    if (withdrawNaira <= 0 || withdrawTooMuch) return;
-    setCentralBalanceKobo((b) => Math.max(0, (b ?? 0) - withdrawKobo));
-    toast(
-      `Withdrew ${formatNaira(withdrawKobo)} to ${formatBank(bankAccount)}.`,
-    );
-    setWithdrawOpen(false);
-  };
-
-  const handleSaveBank = () => {
-    const digits = acctNumDraft.replace(/\D/g, "");
-    if (!bankNameDraft.trim() || digits.length !== 10 || !acctNameDraft.trim()) {
-      return;
-    }
-    setBankAccount({
-      bankName: bankNameDraft.trim(),
-      accountNumber: digits,
-      accountName: acctNameDraft.trim().toUpperCase(),
-    });
-    toast("Settlement bank account updated.");
-    setBankOpen(false);
-  };
-
   return (
     <>
       <AdminPageHeader
         title="Wallet"
-        sub="Review and approve member bank withdrawals, release approved transfers via Paystack, and manage your central wallet."
+        sub="Monitor your Paystack balance and release approved member bank withdrawals."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -689,23 +614,21 @@ export function AdminWalletsPage() {
         }
       />
 
-      <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">
-        {/* Central Admin Paystack Wallet + Local Bank Account */}
-        <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr]">
-          <Card tone="night" className="flex flex-col justify-between gap-4 p-6">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-2 text-[13px] font-bold text-white/75">
-                <Wallet size={16} />
-                Central Paystack wallet balance
-              </span>
-              <Pill tone="ok" icon={<Check size={12} />}>
-                Active
-              </Pill>
-            </div>
-            <div className="flex min-h-[48px] items-center text-3xl font-extrabold tracking-tight tabular-nums sm:text-[42px]">
+      <div className="flex flex-col gap-4 px-4 py-5 sm:px-8 sm:py-6">
+        {/* Central Paystack Wallet hero card — matches Member Wallet style */}
+        <Card
+          tone="night"
+          className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex flex-col gap-1">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-white/70">
+              <Wallet size={14} />
+              Central Paystack wallet balance
+            </span>
+            <b className="flex min-h-[38px] items-center text-3xl wrap-break-word tabular-nums">
               {balanceLoading && centralBalanceKobo === null ? (
                 <LoaderCircle
-                  size={30}
+                  size={26}
                   className="animate-spin text-white/75"
                   aria-label="Loading balance"
                 />
@@ -714,9 +637,9 @@ export function AdminWalletsPage() {
               ) : (
                 formatNaira(centralBalanceKobo)
               )}
-            </div>
-            {balanceError && (
-              <p className="text-xs font-semibold text-amber-200">
+            </b>
+            {balanceError ? (
+              <span className="text-xs font-semibold text-amber-200">
                 {balanceError}{" "}
                 <button
                   type="button"
@@ -725,112 +648,125 @@ export function AdminWalletsPage() {
                 >
                   Retry
                 </button>
-              </p>
+              </span>
+            ) : (
+              <span className="text-[13px] font-semibold text-white/70">
+                Available Paystack balance used to release approved member bank
+                withdrawals.
+              </span>
             )}
-            <p className="text-[13px] font-semibold leading-relaxed text-white/75">
-              Fund your central Paystack wallet to cover member bank withdrawal
-              releases, or withdraw available funds directly to your local bank
-              account.
-            </p>
-            <div className="flex flex-wrap gap-2.5 pt-1">
-              <Button
-                size="md"
-                variant="gold"
-                icon={<Plus size={18} />}
-                onClick={() => {
-                  setFundAmount("");
-                  setFundNote("");
-                  setFundOpen(true);
-                }}
-              >
-                Fund Paystack wallet
-              </Button>
-              <Button
-                size="md"
-                variant="outline"
-                className="border-white/25 bg-white/10 text-white hover:bg-white/20"
-                icon={<ArrowUpRight size={18} />}
-                disabled={availableBalanceKobo <= 0}
-                onClick={() => {
-                  setWithdrawAmount("");
-                  setWithdrawNote("");
-                  setWithdrawOpen(true);
-                }}
-              >
-                Withdraw to bank
-              </Button>
-            </div>
+          </div>
+          <Pill tone="ok" icon={<Check size={12} />}>
+            Active
+          </Pill>
+        </Card>
+
+        {/* Summary cards — matches Member Wallet soft stat cards */}
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <Card className="flex flex-col gap-1 bg-soft">
+            <span className="text-xs font-bold text-mute">
+              Awaiting release
+            </span>
+            <b className="text-xl wrap-break-word tabular-nums text-ink">
+              {counts.approvedCount}
+            </b>
+            <span className="text-[13px] font-semibold text-mute">
+              {counts.approvedCount > 0
+                ? `${formatNaira(counts.approvedSum)} · Super Admin release`
+                : "None awaiting release."}
+            </span>
           </Card>
 
-          <Card className="flex flex-col justify-between gap-4 p-6">
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-extrabold">Local bank account</h2>
-                <Pill tone="ok" icon={<Check size={12} />}>
-                  Verified
-                </Pill>
-              </div>
-              <div className="flex items-center gap-3 rounded-2xl bg-soft p-3.5">
-                <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-white text-brand">
-                  <Landmark size={20} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <b className="text-[15px]">{formatBank(bankAccount)}</b>
-                  <span className="truncate text-xs font-semibold text-mute">
-                    {bankAccount.accountName}
-                  </span>
-                </span>
-              </div>
-              <p className="text-[13px] font-semibold leading-relaxed text-mute">
-                Admin withdrawals from your central Paystack wallet settle
-                directly into this local bank account.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setBankNameDraft(bankAccount.bankName);
-                setAcctNumDraft(bankAccount.accountNumber);
-                setAcctNameDraft(bankAccount.accountName);
-                setBankOpen(true);
-              }}
-              className="self-start text-sm font-bold text-brand hover:underline"
+          <Card className="flex flex-col gap-1 bg-soft">
+            <span className="text-xs font-bold text-mute">Total withdrawn</span>
+            <b className="text-xl wrap-break-word tabular-nums text-ink">
+              {formatNaira(counts.paidSum)}
+            </b>
+            <span className="text-[13px] font-semibold text-mute">
+              {counts.processingCount > 0
+                ? `${counts.paidCount} paid · ${counts.processingCount} processing.`
+                : `${counts.paidCount} paid withdrawal${counts.paidCount === 1 ? "" : "s"}.`}
+            </span>
+          </Card>
+
+          <Card className="flex flex-col gap-1 bg-soft">
+            <span className="text-xs font-bold text-mute">
+              Failed withdrawals
+            </span>
+            <b
+              className={cn(
+                "text-xl wrap-break-word tabular-nums",
+                counts.failedCount > 0 ? "text-fail" : "text-ink",
+              )}
             >
-              Change bank account
-            </button>
+              {counts.failedCount}
+            </b>
+            <span className="text-[13px] font-semibold text-mute">
+              {counts.failedCount > 0
+                ? `${formatNaira(counts.failedSum)} failed transfer${counts.failedCount === 1 ? "" : "s"}.`
+                : "No failed withdrawals."}
+            </span>
           </Card>
         </div>
 
-        {/* Summary KPIs */}
-        <div className="grid gap-3.5 sm:grid-cols-3">
-          <Kpi
-            label="Awaiting review"
-            value={String(counts.requestedCount)}
-            note={
-              counts.requestedCount > 0
-                ? formatNaira(counts.requestedSum)
-                : "No pending reviews"
-            }
-            tone={counts.requestedCount > 0 ? "warn" : "good"}
-          />
-          <Kpi
-            label="Awaiting release"
-            value={String(counts.approvedCount)}
-            note={
-              counts.approvedCount > 0
-                ? `${formatNaira(counts.approvedSum)} · Super Admin`
-                : "None awaiting release"
-            }
-          />
-          <Kpi
-            label="Total withdrawn"
-            value={formatNaira(counts.paidSum)}
-            note={
-              counts.processingCount > 0
-                ? `${counts.paidCount} paid · ${counts.processingCount} processing`
-                : `${counts.paidCount} paid withdrawal${counts.paidCount === 1 ? "" : "s"}`
-            }
-          />
+        {/* Status filter chips — matches Member Wallet Chips tab design */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="overflow-x-auto">
+            <Chips<QueueStatusFilter>
+              value={statusFilter}
+              onChange={(next) => {
+                setStatusFilter(next);
+                setPage(1);
+              }}
+              options={STATUS_FILTERS.map((opt) => {
+                const badgeCount = summary?.counts[opt.value];
+                return {
+                  value: opt.value,
+                  label:
+                    badgeCount !== undefined
+                      ? `${opt.label} (${badgeCount})`
+                      : opt.label,
+                };
+              })}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setNeedsAttentionOnly((v) => !v);
+                setPage(1);
+              }}
+              className={cn(
+                "inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition",
+                needsAttentionOnly
+                  ? "border-fail bg-fail-tint text-fail"
+                  : "border-line bg-white text-mute hover:text-ink",
+              )}
+            >
+              <ShieldAlert size={14} />
+              Needs attention
+            </button>
+
+            <label className="flex h-10 w-full items-center gap-2 rounded-xl border border-line bg-white px-3 text-mute transition focus-within:border-brand sm:w-60">
+              <Search size={16} />
+              <input
+                type="search"
+                name="withdrawal-queue-search"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-form-type="other"
+                className="w-full bg-transparent text-sm font-semibold text-ink outline-none"
+                placeholder="Search member or ref…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+          </div>
         </div>
 
         {/* Member withdrawal queue card */}
@@ -854,84 +790,7 @@ export function AdminWalletsPage() {
             )}
           </div>
 
-          {/* Sleek segmented status filter + needs attention + search */}
-          <div className="flex flex-wrap items-center justify-between gap-3 px-5">
-            <div className="inline-flex flex-wrap items-center gap-1 rounded-xl bg-soft p-1">
-              {STATUS_FILTERS.map((opt) => {
-                const active = statusFilter === opt.value;
-                const badgeCount = summary?.counts[opt.value];
-                return (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    onClick={() => {
-                      setStatusFilter(opt.value);
-                      setPage(1);
-                    }}
-                    className={cn(
-                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
-                      active
-                        ? "bg-white text-brand shadow-xs"
-                        : "text-mute hover:text-ink",
-                    )}
-                  >
-                    <span>{opt.label}</span>
-                    {badgeCount !== undefined && (
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.2 text-[11px]",
-                          active
-                            ? "bg-brand-tint text-brand-dark"
-                            : "bg-line/60 text-mute",
-                        )}
-                      >
-                        {badgeCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNeedsAttentionOnly((v) => !v);
-                      setPage(1);
-                    }}
-                    className={cn(
-                      "inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition",
-                      needsAttentionOnly
-                        ? "border-fail bg-fail-tint text-fail"
-                        : "border-line bg-white text-mute hover:text-ink",
-                    )}
-                  >
-                    <ShieldAlert size={14} />
-                    Needs attention
-                  </button>
-
-                  <label className="flex h-10 w-full items-center gap-2 rounded-xl border border-line bg-soft/60 px-3 text-mute transition focus-within:border-brand focus-within:bg-white sm:w-60">
-                    <Search size={16} />
-                    <input
-                      type="search"
-                      name="withdrawal-queue-search"
-                      autoComplete="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      data-lpignore="true"
-                      data-1p-ignore="true"
-                      data-form-type="other"
-                      className="w-full bg-transparent text-sm font-semibold text-ink outline-none"
-                      placeholder="Search member or ref…"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                    />
-                  </label>
-                </div>
-              </div>
-
-              <div className="px-5 pb-5">
+          <div className="px-5 pb-5">
                 {loading ? (
                   <LoadingScreen label="Loading withdrawal queue…" />
                 ) : error ? (
@@ -1598,161 +1457,6 @@ export function AdminWalletsPage() {
             )}
           </div>
         )}
-      </Modal>
-
-      {/* Central Paystack Wallet Modals */}
-      <Modal
-        open={fundOpen}
-        title="Fund central Paystack wallet"
-        onClose={() => setFundOpen(false)}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setFundOpen(false)}>
-              Cancel
-            </Button>
-            <Button disabled={fundNaira <= 0} onClick={handleFundCentral}>
-              {fundNaira > 0
-                ? `Fund ${formatNaira(fundKobo)}`
-                : "Fund wallet"}
-            </Button>
-          </>
-        }
-      >
-        <TextField
-          label="Amount to fund (₦)"
-          inputMode="numeric"
-          value={fundAmount}
-          onChange={(e) => setFundAmount(e.target.value.replace(/[^\d.]/g, ""))}
-          placeholder="e.g. 500000"
-        />
-        <div className="flex flex-wrap gap-2">
-          {QUICK_AMOUNTS.map((amt) => (
-            <Button
-              key={amt}
-              size="sm"
-              variant={fundNaira === amt ? "dark" : "outline"}
-              onClick={() => setFundAmount(String(amt))}
-            >
-              {formatNaira(naira(amt))}
-            </Button>
-          ))}
-        </div>
-        <SelectField
-          label="Payment channel"
-          value={fundChannel}
-          onChange={(e) => setFundChannel(e.target.value)}
-          options={[
-            "Paystack · Bank transfer",
-            "Paystack · Card",
-            "Paystack · Dedicated virtual account",
-          ]}
-        />
-        <label className="flex flex-col gap-1.5 text-sm font-bold">
-          Note (optional)
-          <textarea
-            rows={2}
-            value={fundNote}
-            onChange={(e) => setFundNote(e.target.value)}
-            placeholder="e.g. Funding for member withdrawals"
-            className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
-          />
-        </label>
-      </Modal>
-
-      <Modal
-        open={withdrawOpen}
-        title="Withdraw to local bank account"
-        onClose={() => setWithdrawOpen(false)}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setWithdrawOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={withdrawNaira <= 0 || withdrawTooMuch}
-              onClick={handleWithdrawCentral}
-            >
-              {withdrawNaira > 0 && !withdrawTooMuch
-                ? `Withdraw ${formatNaira(withdrawKobo)}`
-                : "Withdraw"}
-            </Button>
-          </>
-        }
-      >
-        <Card tone="soft" className="flex flex-col gap-1">
-          <KeyValue
-            label="Available balance"
-            value={<b>{formatNaira(availableBalanceKobo)}</b>}
-          />
-          <KeyValue label="Sending to" value={formatBank(bankAccount)} />
-          <KeyValue label="Account name" value={bankAccount.accountName} />
-        </Card>
-        <TextField
-          label="Amount to withdraw (₦)"
-          inputMode="numeric"
-          value={withdrawAmount}
-          onChange={(e) =>
-            setWithdrawAmount(e.target.value.replace(/[^\d.]/g, ""))
-          }
-          placeholder="e.g. 250000"
-          error={
-            withdrawTooMuch
-              ? `Amount exceeds available balance (${formatNaira(availableBalanceKobo)}).`
-              : undefined
-          }
-        />
-        <label className="flex flex-col gap-1.5 text-sm font-bold">
-          Note (optional)
-          <textarea
-            rows={2}
-            value={withdrawNote}
-            onChange={(e) => setWithdrawNote(e.target.value)}
-            placeholder="Optional transfer note"
-            className="w-full rounded-input border-[1.5px] border-line bg-white p-3.5 text-[15px] font-semibold outline-none focus:border-brand"
-          />
-        </label>
-      </Modal>
-
-      <Modal
-        open={bankOpen}
-        title="Update local bank account"
-        onClose={() => setBankOpen(false)}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setBankOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={
-                !bankNameDraft.trim() ||
-                acctNumDraft.replace(/\D/g, "").length !== 10 ||
-                !acctNameDraft.trim()
-              }
-              onClick={handleSaveBank}
-            >
-              Save bank account
-            </Button>
-          </>
-        }
-      >
-        <TextField
-          label="Bank name"
-          value={bankNameDraft}
-          onChange={(e) => setBankNameDraft(e.target.value)}
-        />
-        <TextField
-          label="Account number"
-          inputMode="numeric"
-          value={acctNumDraft}
-          onChange={(e) =>
-            setAcctNumDraft(e.target.value.replace(/\D/g, "").slice(0, 10))
-          }
-        />
-        <TextField
-          label="Account name"
-          value={acctNameDraft}
-          onChange={(e) => setAcctNameDraft(e.target.value)}
-        />
       </Modal>
     </>
   );
