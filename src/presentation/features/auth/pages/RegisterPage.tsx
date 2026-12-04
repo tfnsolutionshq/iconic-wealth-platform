@@ -285,11 +285,12 @@ export function RegisterPage() {
                 onChange={(e) => set("dateOfBirth")(e.target.value)}
                 error={errors.dateOfBirth}
                 hint={
-                  !d.dateOfBirth ? (
-                    `You must be ${MIN_AGE} or older.`
-                  ) : ageOn(d.dateOfBirth, clock.now()) < MIN_AGE ? (
-                    <span className="inline-flex items-center gap-1.5 font-bold text-pending">
-                      <TriangleAlert size={15} />
+                  d.dateOfBirth && ageOn(d.dateOfBirth, clock.now()) < MIN_AGE ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-yellow-300 bg-yellow-50 px-2.5 py-1 font-bold text-yellow-600">
+                      <TriangleAlert
+                        size={15}
+                        className="shrink-0 text-yellow-500"
+                      />
                       You must be {MIN_AGE} or older.
                     </span>
                   ) : undefined
