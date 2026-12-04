@@ -286,9 +286,22 @@ export interface ContributionIntent {
   authorizationUrl?: string;
   accessCode?: string;
 }
+export interface VerifiedContributionAllocation {
+  monthName: string;
+  period?: string;
+  year: number;
+  month: MonthIndex;
+  amountKobo: Kobo;
+  status?: string;
+}
+
 export interface VerifiedContribution {
   transaction: Transaction;
   communityUnlocked: boolean;
+  totalPaidKobo?: Kobo;
+  totalNetKobo?: Kobo;
+  totalChargeKobo?: Kobo;
+  allocations?: VerifiedContributionAllocation[];
   savingsMonth?: {
     monthName: string;
     year: number;

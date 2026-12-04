@@ -99,9 +99,10 @@ export function AdminSavingsPage() {
     };
   }, [repos, query, toast]);
 
-  const focusMonth = data?.focus_month ?? 8;
-  const focusName = MONTHS[focusMonth - 1] ?? "September";
-  const nextName = MONTHS_SHORT[focusMonth % 12] ?? "Oct";
+  const defaultFocusMonth = Math.min(11, clock.now().getMonth() + 1);
+  const focusMonth = data?.focus_month ?? defaultFocusMonth;
+  const focusName = MONTHS[focusMonth - 1] ?? MONTHS[defaultFocusMonth - 1];
+  const nextName = MONTHS_SHORT[focusMonth % 12] ?? MONTHS_SHORT[defaultFocusMonth % 12];
   const chart = data?.monthly_chart ?? [];
   const members = data?.members ?? [];
   const maxCount = data?.summary.member_count || 1;
@@ -151,7 +152,7 @@ export function AdminSavingsPage() {
       <div className="flex flex-col gap-3.5 px-4 py-5 sm:px-8 sm:py-6">
         <div className="grid gap-3.5 md:grid-cols-4">
           <Kpi
-            label="Saved by sample members"
+            label="Total saved"
             value={formatNaira(data?.summary.total_saved ?? 0)}
             note={`${data?.summary.member_count ?? 0} members`}
           />

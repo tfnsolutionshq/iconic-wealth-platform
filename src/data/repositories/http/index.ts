@@ -3386,90 +3386,130 @@ export class HttpContributionRepository implements ContributionRepository {
 
   async verify(reference: string): Promise<VerifiedContribution> {
     try {
+      type ApiVerifyAllocation = {
+        id?: string;
+        parent_id?: string | null;
+        reference?: string;
+        amount?: string;
+        platform_charge?: string;
+        net_amount?: string;
+        channel?: string;
+        status?: string;
+        status_label?: string;
+        gateway_reference?: string;
+        confirmed_at?: string;
+        savings_month?: {
+          id?: string;
+          year?: number;
+          month?: number;
+          period?: string;
+          month_name?: string;
+          status?: string;
+        };
+        created_at?: string;
+      };
+      type ApiVerifyData = {
+        total_paid?: string;
+        total_net?: string;
+        total_charge?: string;
+        contribution?: ApiVerifyAllocation;
+        allocations?: ApiVerifyAllocation[];
+        savings_month?: {
+          id?: string;
+          year?: number;
+          month?: number;
+          period?: string;
+          month_name?: string;
+          target_amount?: string;
+          saved_amount?: string;
+          remaining_amount?: string;
+          progress_percentage?: number;
+          target_met?: boolean;
+          status?: string;
+        };
+        target_met?: boolean;
+      };
       const payload = await this.http.post<
-        | ApiEnvelope<{
-            contribution?: {
-              id?: string;
-              reference?: string;
-              amount?: string;
-              platform_charge?: string;
-              net_amount?: string;
-              channel?: string;
-              status?: string;
-              status_label?: string;
-              gateway_reference?: string;
-              confirmed_at?: string;
-              savings_month?: {
-                id?: string;
-                period?: string;
-                month_name?: string;
-                status?: string;
-              };
-              created_at?: string;
-            };
-            savings_month?: {
-              id?: string;
-              year?: number;
-              month?: number;
-              period?: string;
-              month_name?: string;
-              target_amount?: string;
-              saved_amount?: string;
-              remaining_amount?: string;
-              progress_percentage?: number;
-              target_met?: boolean;
-              status?: string;
-            };
-            target_met?: boolean;
-          }>
-        | {
-            contribution?: {
-              id?: string;
-              reference?: string;
-              amount?: string;
-              platform_charge?: string;
-              net_amount?: string;
-              channel?: string;
-              status?: string;
-              status_label?: string;
-              gateway_reference?: string;
-              confirmed_at?: string;
-              savings_month?: {
-                id?: string;
-                period?: string;
-                month_name?: string;
-                status?: string;
-              };
-              created_at?: string;
-            };
-            savings_month?: {
-              id?: string;
-              year?: number;
-              month?: number;
-              period?: string;
-              month_name?: string;
-              target_amount?: string;
-              saved_amount?: string;
-              remaining_amount?: string;
-              progress_percentage?: number;
-              target_met?: boolean;
-              status?: string;
-            };
-            target_met?: boolean;
-          }
+        ApiEnvelope<ApiVerifyData> | ApiVerifyData
       >(`/savings/contributions/${reference}/verify`);
 
       const data = unwrapData(payload);
       const c = data?.contribution;
       const sm = data?.savings_month;
 
-      const totalAmountKobo = koboFromApi(c?.amount);
-      const netAmountKobo = koboFromApi(c?.net_amount);
-      const chargeKobo = koboFromApi(c?.platform_charge);
+      const singleAmountKobo = koboFromApi(c?.amount);
+      const singleNetKobo = koboFromApi(c?.net_amount);
+      const singleChargeKobo = koboFromApi(c?.platform_charge);
+
+      const totalPaidKobo =
+        data?.total_paid != null
+          ? koboFromApi(data.total_paid)
+          : singleAmountKobo;
+      const totalNetKobo =
+        data?.total_net != null ? koboFromApi(data.total_net) : singleNetKobo;
+      const totalChargeKobo =
+        data?.total_charge != null
+          ? koboFromApi(data.total_charge)
+          : singleChargeKobo;
+
+      const parsePeriodYearMonth = (
+        period?: string,
+        fallbackYear?: number,
+        fallbackMonth1Based?: number,
+      ): { y: number; mIdx: MonthIndex } => {
+        const match = period?.match(/^(\d{4})-(\d{2})$/);
+        const y = match ? Number(match[1]) : (fallbackYear || new Date().getFullYear());
+        const m1 = match ? Number(match[2]) : (fallbackMonth1Based || 1);
+        const clamped = Math.max(0, Math.min(11, m1 - 1)) as MonthIndex;
+        return { y, mIdx: clamped };
+      };
+
+      const defaultYM = parsePeriodYearMonth(
+        sm?.period ?? c?.savings_month?.period,
+        sm?.year,
+        sm?.month,
+      );
       const monthName =
-        sm?.month_name || c?.savings_month?.month_name || "January";
-      const year = sm?.year || 2027;
-      const monthIndex = (sm?.month ? sm.month - 1 : 0) as MonthIndex;
+        sm?.month_name ||
+        c?.savings_month?.month_name ||
+        MONTHS[defaultYM.mIdx] ||
+        "January";
+      const year = defaultYM.y;
+      const monthIndex = defaultYM.mIdx;
+
+      const rawAllocations = Array.isArray(data?.allocations)
+        ? data.allocations
+        : [];
+      const verifiedAllocations =
+        rawAllocations.length > 0
+          ? rawAllocations.map((a) => {
+              const ym = parsePeriodYearMonth(
+                a.savings_month?.period,
+                a.savings_month?.year ?? year,
+                a.savings_month?.month,
+              );
+              const allocNet =
+                koboFromApi(a.net_amount) || koboFromApi(a.amount);
+              return {
+                monthName:
+                  a.savings_month?.month_name || MONTHS[ym.mIdx] || monthName,
+                period: a.savings_month?.period,
+                year: ym.y,
+                month: ym.mIdx,
+                amountKobo: allocNet,
+                status: a.savings_month?.status,
+              };
+            })
+          : [
+              {
+                monthName,
+                period: sm?.period ?? c?.savings_month?.period,
+                year,
+                month: monthIndex,
+                amountKobo: totalNetKobo || totalPaidKobo,
+                status: sm?.status ?? c?.savings_month?.status,
+              },
+            ];
 
       const statusStr = (c?.status || "").toLowerCase();
       let txStatus: TransactionStatus = "Processing";
@@ -3499,11 +3539,12 @@ export class HttpContributionRepository implements ContributionRepository {
         memberName: "",
         kind: "Contribution",
         year,
-        allocations: [
-          { month: monthIndex, amountKobo: netAmountKobo || totalAmountKobo },
-        ],
-        amountKobo: totalAmountKobo || netAmountKobo,
-        platformChargeKobo: chargeKobo,
+        allocations: verifiedAllocations.map((a) => ({
+          month: a.month,
+          amountKobo: a.amountKobo,
+        })),
+        amountKobo: totalPaidKobo || totalNetKobo,
+        platformChargeKobo: totalChargeKobo,
         status: txStatus,
         failureReason,
         late: false,
@@ -3514,10 +3555,14 @@ export class HttpContributionRepository implements ContributionRepository {
       return {
         transaction: tx,
         communityUnlocked: false,
+        totalPaidKobo: totalPaidKobo || totalNetKobo,
+        totalNetKobo: totalNetKobo || totalPaidKobo,
+        totalChargeKobo,
+        allocations: verifiedAllocations,
         savingsMonth: {
           monthName,
           year,
-          savedAmount: netAmountKobo || totalAmountKobo,
+          savedAmount: totalNetKobo || totalPaidKobo,
           targetAmount: koboFromApi(sm?.target_amount),
         },
         targetMet: data?.target_met || sm?.target_met || false,

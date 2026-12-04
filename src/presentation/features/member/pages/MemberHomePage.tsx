@@ -133,6 +133,8 @@ export function MemberHomePage() {
     isCatchUpMode,
     activeCatchUpMonthName,
     openPeriod,
+    seasonClosed,
+    seasonClosedReason,
   } = viewState;
 
   const effectiveActiveMonth = openPeriod ?? activeMonth;
@@ -236,15 +238,28 @@ export function MemberHomePage() {
             Hello, {member.firstName}
           </h1>
         </div>
-        <ButtonLink
-          to={paths.member.contribute}
-          size="md"
-          variant="primary"
-          icon={<Plus size={18} />}
-          className="hidden md:inline-flex"
-        >
-          Contribute
-        </ButtonLink>
+        {seasonClosed ? (
+          <Button
+            size="md"
+            variant="primary"
+            icon={<Lock size={16} />}
+            disabled
+            title={seasonClosedReason ?? undefined}
+            className="hidden md:inline-flex"
+          >
+            Contribute
+          </Button>
+        ) : (
+          <ButtonLink
+            to={paths.member.contribute}
+            size="md"
+            variant="primary"
+            icon={<Plus size={18} />}
+            className="hidden md:inline-flex"
+          >
+            Contribute
+          </ButtonLink>
+        )}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-[1.6fr_1fr]">
@@ -370,7 +385,31 @@ export function MemberHomePage() {
         </Card>
 
         <div className="flex flex-col justify-between gap-4 rounded-card border-2 border-gold bg-[#FFFBF2] p-5">
-          {isCatchUpMode ? (
+          {seasonClosed ? (
+            <>
+              <div className="flex items-start gap-3">
+                <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-[#FDF3E4] text-[#7A5410]">
+                  <Lock size={20} strokeWidth={2.2} />
+                </span>
+                <div className="flex flex-1 flex-col gap-1">
+                  <b className="text-[16px] font-extrabold text-ink">
+                    {selectedYear} savings season closed
+                  </b>
+                  <span className="text-[13px] leading-relaxed font-semibold text-mute">
+                    {seasonClosedReason}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                <Button variant="primary" full disabled icon={<Lock size={16} />}>
+                  Contributions closed
+                </Button>
+                <ButtonLink to={paths.member.payout} variant="outline" full>
+                  View year-end payout
+                </ButtonLink>
+              </div>
+            </>
+          ) : isCatchUpMode ? (
             <>
               <div className="flex items-start gap-3">
                 <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-[#FDF3E4] text-[#7A5410]">

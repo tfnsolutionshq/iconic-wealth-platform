@@ -35,6 +35,10 @@ export interface SavingsViewState {
   activeCatchUpMonthName: string | null;
   /** The active normal open period once all catch-up months are cleared (e.g. November). */
   openPeriod: SavingsPeriod | null;
+  /** True when interest approval / payout for this savings year has concluded (contributions closed until next season). */
+  seasonClosed: boolean;
+  /** Human-readable reason shown when `seasonClosed` is true. */
+  seasonClosedReason: string | null;
 }
 
 export interface SavingsDashboardData {
@@ -390,6 +394,27 @@ export function deriveSavingsViewState(
     }
   }
 
+  const journeySteps = dashboard.payoutJourney?.steps ?? [];
+  const approvalStep = journeySteps.find((s) => s.step === 3);
+  const payoutStep = journeySteps.find((s) => s.step === 4);
+  const hasYearPayout = transactions.some(
+    (tx) =>
+      tx.kind === "Payout" &&
+      tx.year === year &&
+      tx.status !== "Failed",
+  );
+  const seasonClosed = Boolean(
+    payoutStep?.completed ||
+      payoutStep?.active ||
+      approvalStep?.completed ||
+      hasYearPayout,
+  );
+  const seasonClosedReason = seasonClosed
+    ? payoutStep?.completed || hasYearPayout
+      ? `Payout for ${year} has concluded. Contributions will reopen for the next savings season.`
+      : `Interest and payout for ${year} have been approved. Contributions are closed until the next savings season.`
+    : null;
+
   return {
     joinMonth,
     joinMonthName: joinMonth ? (MONTHS[joinMonth - 1] ?? null) : null,
@@ -405,6 +430,8 @@ export function deriveSavingsViewState(
     activeCatchUpMonth,
     activeCatchUpMonthName,
     openPeriod,
+    seasonClosed,
+    seasonClosedReason,
   };
 }
 
