@@ -15,7 +15,6 @@ import {
   Download,
   Info,
   Landmark,
-  Plus,
   TriangleAlert,
   Wallet,
   X,
@@ -314,10 +313,6 @@ export function WalletPage() {
       : undefined;
 
   const amount = amountText ? parseNairaInput(amountText) : 0;
-  const openFund = () => {
-    setAmountText("");
-    setFundOpen(true);
-  };
   const openWithdraw = () => {
     setAmountText("");
     setWithdrawOpen(true);
@@ -469,11 +464,7 @@ export function WalletPage() {
           </span>
         </div>
         <div className="flex flex-wrap gap-2.5">
-          <Button size="md" icon={<Plus size={18} />} onClick={openFund}>
-            Fund wallet
-          </Button>
           <Button
-            variant="outline"
             size="md"
             icon={<ArrowUpRight size={18} />}
             disabled={snap.availableKobo <= 0}
@@ -532,7 +523,7 @@ export function WalletPage() {
             title={tab === "All" ? "No wallet activity yet" : "Nothing here"}
           >
             {tab === "All"
-              ? "Fund your wallet to see top-ups and withdrawals here."
+              ? "Your payouts and withdrawals will appear here."
               : "Try another filter."}
           </EmptyState>
         )}

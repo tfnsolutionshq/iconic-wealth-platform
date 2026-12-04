@@ -420,51 +420,60 @@ export function clearSavingsDashboardCache() {
  * separately and never fail the dashboard: the live savings endpoint is the
  * source of truth for the summary.
  */
-export function useSavingsDashboard(member: Member | null) {
+export function useSavingsDashboard(
+  member: Member | null,
+  selectedYear?: number,
+) {
   const { repos, clock } = useServices();
   const memberId = member?.id ?? null;
+  const cacheKey = memberId
+    ? selectedYear
+      ? `${memberId}:${selectedYear}`
+      : memberId
+    : null;
   const [state, setState] = useState<{
-    memberId: string | null;
+    cacheKey: string | null;
     data: SavingsDashboardData | null;
   }>(() => ({
-    memberId,
-    data: memberId ? (dashboardCache.get(memberId) ?? null) : null,
+    cacheKey,
+    data: cacheKey ? (dashboardCache.get(cacheKey) ?? null) : null,
   }));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(
-    memberId !== null && !dashboardCache.has(memberId),
+    cacheKey !== null && !dashboardCache.has(cacheKey),
   );
 
-  // Immediately clear/swap data if the signed-in member changes without a page refresh
+  // Immediately clear/swap data if the signed-in member or year changes
   const data =
-    state.memberId === memberId
+    state.cacheKey === cacheKey
       ? state.data
-      : memberId
-        ? (dashboardCache.get(memberId) ?? null)
+      : cacheKey
+        ? (dashboardCache.get(cacheKey) ?? null)
         : null;
 
   useEffect(() => {
-    if (state.memberId !== memberId) {
+    if (state.cacheKey !== cacheKey) {
       setState({
-        memberId,
-        data: memberId ? (dashboardCache.get(memberId) ?? null) : null,
+        cacheKey,
+        data: cacheKey ? (dashboardCache.get(cacheKey) ?? null) : null,
       });
       setError(null);
     }
-  }, [memberId, state.memberId]);
+  }, [cacheKey, state.cacheKey]);
 
   const reload = useCallback(async () => {
-    if (!member) return;
-    if (!dashboardCache.has(member.id)) {
+    if (!member || !cacheKey) return;
+    if (!dashboardCache.has(cacheKey)) {
       setLoading(true);
     }
     setError(null);
     try {
-      const dashboard = await repos.savingsDashboard.get(member.id);
-      const monthsYear =
-        dashboard.activeMonth?.year ??
-        dashboard.nextPeriod?.year ??
-        dashboard.summary.year;
+      const rawDashboard = await repos.savingsDashboard.get(member.id);
+      const defaultYear =
+        rawDashboard.activeMonth?.year ??
+        rawDashboard.nextPeriod?.year ??
+        rawDashboard.summary.year;
+      const monthsYear = selectedYear ?? defaultYear;
       const [transactions, months] = await Promise.all([
         repos.member
           .listTransactions(member.id)
@@ -474,25 +483,78 @@ export function useSavingsDashboard(member: Member | null) {
           .catch(() => [] as SavingsMonth[]),
       ]);
       const now = clock.now();
-      const recent = [...transactions]
+      const yearTransactions =
+        monthsYear === defaultYear
+          ? transactions
+          : transactions.filter((tx) => tx.year === monthsYear);
+
+      let dashboard = rawDashboard;
+      if (monthsYear !== defaultYear) {
+        const savedFromMonths = months.reduce(
+          (sum, m) => sum + (m.savedAmount || 0),
+          0,
+        );
+        const savedFromTx = yearTransactions
+          .filter(
+            (tx) => tx.kind === "Contribution" && tx.status === "Successful",
+          )
+          .reduce(
+            (sum, tx) =>
+              sum +
+              tx.allocations.reduce((s, a) => s + a.amountKobo, 0),
+            0,
+          );
+        const yearSaved = savedFromMonths || savedFromTx;
+        const savedMonthsTotal = months.filter((m) =>
+          PAID_STATUS_SET.has(m.status.toLowerCase()),
+        ).length;
+        const defaultedMonthsTotal = months.filter((m) =>
+          DEFAULTED_STATUS_SET.has(m.status.toLowerCase()),
+        ).length;
+        const targetMetTotal = months.filter((m) => m.targetMet).length;
+
+        dashboard = {
+          ...rawDashboard,
+          isCatchUp: false,
+          activeMonth: null,
+          nextPeriod: null,
+          summary: {
+            ...rawDashboard.summary,
+            year: monthsYear,
+            savedThisYear: yearSaved,
+            totalSaved: yearSaved,
+            totalMonths: savedMonthsTotal,
+            monthsTargetMet: targetMetTotal,
+            defaultedMonths: defaultedMonthsTotal,
+            streak: targetMetTotal,
+          },
+          payoutJourney: {
+            ...rawDashboard.payoutJourney,
+            year: monthsYear,
+            payoutDate: `${monthsYear}-12-14`,
+          },
+        };
+      }
+
+      const recent = [...yearTransactions]
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, 3);
       const viewState = deriveSavingsViewState(
         member,
         dashboard,
         months,
-        transactions,
+        yearTransactions,
         now,
       );
       const nextData = { dashboard, months, recent, now, viewState };
-      dashboardCache.set(member.id, nextData);
-      setState({ memberId: member.id, data: nextData });
+      dashboardCache.set(cacheKey, nextData);
+      setState({ cacheKey, data: nextData });
     } catch (e) {
       setError((e as Error).message || "We couldn’t load your dashboard.");
     } finally {
       setLoading(false);
     }
-  }, [repos, clock, member]);
+  }, [repos, clock, member, cacheKey, selectedYear]);
 
   useEffect(() => {
     void reload();

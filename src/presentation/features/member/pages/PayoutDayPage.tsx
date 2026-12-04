@@ -4,7 +4,6 @@ import {
   CalendarDays,
   Check,
   ChevronLeft,
-  Landmark,
   Shield,
   Wallet,
 } from "lucide-react";
@@ -21,7 +20,6 @@ import {
   LoadingScreen,
   OpenDecisionTag,
   Pill,
-  cn,
 } from "../../../design-system";
 import { OtpModal } from "../../auth/components/AuthModals";
 import { PayoutStatusView } from "../components/PayoutStatus";
@@ -34,7 +32,6 @@ export function PayoutDayPage() {
   const toast = useToast();
   const member = session?.kind === "member" ? session.member : null;
   const { data, reload } = useSavings(member);
-  const [destination, setDestination] = useState<PayoutDestination | null>(null);
   const [otpOpen, setOtpOpen] = useState(false);
   const [completed, setCompleted] = useState<Transaction | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,11 +43,8 @@ export function PayoutDayPage() {
     `${settings.payoutDates[year.year] ?? `${year.year}-12-14`}T10:00`,
   );
   const projection = payoutProjection(year, txs, now, settings);
-  const selected: PayoutDestination =
-    destination ?? (member.payoutAccount ? "Bank account" : "Wallet");
-  const canWithdraw =
-    projection.totalKobo > 0 &&
-    (selected === "Wallet" || !!member.payoutAccount);
+  const selected: PayoutDestination = "Wallet";
+  const canWithdraw = projection.totalKobo > 0;
 
   const latestPayout = [...txs]
     .filter(
@@ -160,102 +154,28 @@ export function PayoutDayPage() {
       </Banner>
 
       <div className="flex flex-col gap-2.5">
-        <h2 className="text-base font-extrabold">Where should we send it?</h2>
+        <h2 className="text-base font-extrabold">Payout destination</h2>
 
-        <button
-          type="button"
-          disabled={!member.payoutAccount}
-          aria-pressed={selected === "Bank account"}
-          onClick={() => setDestination("Bank account")}
-          className={cn(
-            "flex items-center gap-3 rounded-card border-2 bg-white p-4 text-left transition",
-            selected === "Bank account"
-              ? "border-brand ring-2 ring-brand/15"
-              : "border-line hover:border-brand/40",
-            !member.payoutAccount && "cursor-not-allowed opacity-60",
-          )}
-        >
-          <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-soft">
-            <Landmark size={20} />
-          </span>
-          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <b className="wrap-break-word">
-              {member.payoutAccount
-                ? `${member.payoutAccount.bankName} •••• ${member.payoutAccount.accountNumber.slice(-4)}`
-                : "No payout account"}
-            </b>
-            <span className="text-[13px] font-semibold wrap-break-word text-mute">
-              {member.payoutAccount
-                ? member.payoutAccount.accountName
-                : "Set one up in your profile, or choose your wallet."}
-            </span>
-          </span>
-          {member.payoutAccount && (
-            <Pill tone="ok" icon={<Check size={12} />}>
-              Verified
-            </Pill>
-          )}
-          <span
-            className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full border-2",
-              selected === "Bank account"
-                ? "border-brand bg-brand text-white"
-                : "border-line",
-            )}
-          >
-            {selected === "Bank account" && (
-              <Check size={14} strokeWidth={3} />
-            )}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          aria-pressed={selected === "Wallet"}
-          onClick={() => setDestination("Wallet")}
-          className={cn(
-            "flex items-center gap-3 rounded-card border-2 bg-white p-4 text-left transition",
-            selected === "Wallet"
-              ? "border-brand ring-2 ring-brand/15"
-              : "border-line hover:border-brand/40",
-          )}
-        >
+        <div className="flex items-center gap-3 rounded-card border-2 border-brand bg-white p-4 text-left ring-2 ring-brand/15">
           <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-soft">
             <Wallet size={20} />
           </span>
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <b>Iconic Wealth Hub wallet</b>
             <span className="text-[13px] font-semibold text-mute">
-              Instant — ready to spend or withdraw from your wallet.
+              Credited to your wallet — request a withdrawal to your personal
+              bank account anytime.
             </span>
           </span>
-          <span
-            className={cn(
-              "flex size-6 shrink-0 items-center justify-center rounded-full border-2",
-              selected === "Wallet"
-                ? "border-brand bg-brand text-white"
-                : "border-line",
-            )}
-          >
-            {selected === "Wallet" && <Check size={14} strokeWidth={3} />}
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full border-2 border-brand bg-brand text-white">
+            <Check size={14} strokeWidth={3} />
           </span>
-        </button>
+        </div>
       </div>
 
-      {!member.payoutAccount && (
-        <Banner tone="warn" icon={<Landmark size={20} />}>
-          No payout account yet.{" "}
-          <Link to={paths.member.profile} className="font-bold text-brand">
-            Set one up in your profile
-          </Link>{" "}
-          so bank withdrawals aren’t delayed. You can still use your wallet.
-        </Banner>
-      )}
-
       <p className="text-[13px] font-semibold leading-relaxed text-mute">
-        {selected === "Wallet"
-          ? "The full amount is paid into your wallet in one go. Figures assume all remaining months are paid on time."
-          : "The full amount is paid in one transfer. Figures assume all remaining months are paid on time."}
+        The full amount is credited to your wallet in one go. Figures assume all
+        remaining months are paid on time.
       </p>
 
       <Button

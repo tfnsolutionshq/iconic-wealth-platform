@@ -8,9 +8,6 @@ import { paths } from "../../../routes/paths";
 const NAV = [
   ["About", paths.about],
   ["How it works", paths.howItWorks],
-  ["Savings", paths.savings],
-  ["Membership", paths.membership],
-  ["Community Guidelines", paths.communityGuidelines],
   ["FAQs", paths.faqs],
   ["Contact", paths.contact],
 ] as const;
@@ -45,9 +42,6 @@ export function SiteHeader() {
           ))}
         </nav>
         <div className="ml-auto hidden items-center gap-2.5 xl:flex">
-          <ButtonLink to={paths.admin.home} variant="outline" size="md">
-            Admin portal
-          </ButtonLink>
           <ButtonLink to={paths.login} variant="outline" size="md">
             Log in
           </ButtonLink>
@@ -108,7 +102,6 @@ export function SiteHeader() {
               {[
                 ["Log in", paths.login],
                 ["Become a member", paths.register],
-                ["Admin portal", paths.admin.home],
               ].map(([l, to]) => (
                 <Link
                   key={to}
@@ -172,10 +165,10 @@ export function SiteFooter() {
     [
       "Savings",
       [
-        ["Savings rules", paths.savings],
+        ["Savings rules", paths.howItWorks],
+        ["Community guidelines", paths.communityGuidelines],
         ["FAQs", paths.faqs],
         ["Member login", paths.login],
-        ["Admin portal", paths.admin.home],
       ],
     ],
     [

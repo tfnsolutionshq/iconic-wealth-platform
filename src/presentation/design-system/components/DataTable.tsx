@@ -3,7 +3,7 @@ import { EmptyState } from "./Feedback";
 import { Search } from "lucide-react";
 
 export interface Column<T> {
-  header: string;
+  header: ReactNode;
   align?: "left" | "right";
   render: (row: T) => ReactNode;
 }
@@ -31,9 +31,9 @@ export function DataTable<T>({
       <table className="w-full min-w-140 border-collapse text-sm">
         <thead>
           <tr>
-            {columns.map((c) => (
+            {columns.map((c, i) => (
               <th
-                key={c.header}
+                key={typeof c.header === "string" ? c.header : i}
                 className={`whitespace-nowrap border-b border-line bg-soft ${headPad} text-xs font-bold text-mute ${c.align === "right" ? "text-right" : "text-left"}`}
               >
                 {c.header}

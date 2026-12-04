@@ -327,18 +327,28 @@ function mapApiMemberDetailToRecord(
     interestStatus === "forfeited" ? "Forfeited" : "Eligible";
 
   const pa = api.payout_account;
+  const fullAccountNumber =
+    pa?.account_number?.trim() ||
+    (fallback?.payoutAccount?.accountNumber &&
+    !fallback.payoutAccount.accountNumber.includes("•")
+      ? fallback.payoutAccount.accountNumber
+      : "");
   const lastFour =
     pa?.account_number_last_four ||
+    fullAccountNumber.replace(/\D/g, "").slice(-4) ||
     pa?.account_number_masked?.replace(/\D/g, "").slice(-4) ||
     "";
   const payoutAccount =
-    pa && (pa.bank_name || lastFour || pa.account_name)
+    pa && (pa.bank_name || fullAccountNumber || lastFour || pa.account_name)
       ? {
-          bankCode: fallback?.payoutAccount?.bankCode ?? "",
+          bankCode: pa.bank_code ?? fallback?.payoutAccount?.bankCode ?? "",
           bankName: pa.bank_name || fallback?.payoutAccount?.bankName || "—",
-          accountNumber: lastFour
-            ? lastFour.padStart(10, "•")
-            : fallback?.payoutAccount?.accountNumber ?? "",
+          accountNumber:
+            fullAccountNumber ||
+            pa.account_number_masked ||
+            lastFour ||
+            fallback?.payoutAccount?.accountNumber ||
+            "",
           accountName:
             pa.account_name ||
             fallback?.payoutAccount?.accountName ||
@@ -749,12 +759,6 @@ export function MemberDetailPage() {
       payload.phone = editDraft.phone.trim();
     }
     if (
-      editDraft.email.trim() &&
-      editDraft.email.trim() !== (record.email === "—" ? "" : record.email)
-    ) {
-      payload.email = editDraft.email.trim();
-    }
-    if (
       editDraft.stateOfResidence &&
       editDraft.stateOfResidence !== record.stateOfResidence
     ) {
@@ -1041,9 +1045,12 @@ export function MemberDetailPage() {
     [
       "Payout bank",
       record.payoutAccount
-        ? `${record.payoutAccount.bankName} •••• ${
-            record.payoutAccount.lastFour ||
-            record.payoutAccount.accountNumber.slice(-4)
+        ? `${record.payoutAccount.bankName}${
+            record.payoutAccount.accountNumber
+              ? ` · ${record.payoutAccount.accountNumber}`
+              : record.payoutAccount.lastFour
+                ? ` · ${record.payoutAccount.lastFour}`
+                : ""
           }`
         : "Not set",
     ],
@@ -1425,9 +1432,8 @@ export function MemberDetailPage() {
               label="Email address"
               type="email"
               value={editDraft.email}
-              onChange={(e) =>
-                setEditDraft((d) => ({ ...d, email: e.target.value }))
-              }
+              readOnly
+              hint="Email address cannot be edited by admins."
             />
             <SelectField
               label="State of residence"
@@ -1480,8 +1486,8 @@ export function MemberDetailPage() {
               label="Account number"
               inputMode="numeric"
               placeholder={
-                record.payoutAccount?.lastFour
-                  ? `••••••${record.payoutAccount.lastFour} (enter 10 digits to change)`
+                record.payoutAccount?.accountNumber
+                  ? `${record.payoutAccount.accountNumber} (enter 10 digits to change)`
                   : "10-digit NUBAN"
               }
               value={editDraft.accountNumber}

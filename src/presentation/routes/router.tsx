@@ -9,12 +9,13 @@ import { ScaffoldPage } from '../features/ScaffoldPage';
 import { HomePage } from '../features/website/pages/HomePage';
 import { AboutPage } from '../features/website/pages/AboutPage';
 import { HowItWorksPage } from '../features/website/pages/HowItWorksPage';
-import { SavingsPage } from '../features/website/pages/SavingsPage';
 import { MembershipPage } from '../features/website/pages/MembershipPage';
 import { CommunityGuidelinesPage } from '../features/website/pages/CommunityGuidelinesPage';
 import { FAQPage } from '../features/website/pages/FAQPage';
 import { ContactPage } from '../features/website/pages/ContactPage';
 import { LoginPage } from '../features/auth/pages/LoginPage';
+import { ForgotPasswordPage } from '../features/auth/pages/ForgotPasswordPage';
+import { ResetPasswordPage } from '../features/auth/pages/ResetPasswordPage';
 import { RegisterPage } from '../features/auth/pages/RegisterPage';
 import { AwaitingApprovalPage, RegistrationDonePage } from '../features/auth/pages/StatusPages';
 const MemberHomePage = lazy(() => import('../features/member/pages/MemberHomePage').then(m => ({ default: m.MemberHomePage })));
@@ -36,6 +37,7 @@ const MemberDetailPage = lazy(() => import('../features/admin/pages/MemberDetail
 const RegistrationsPage = lazy(() => import('../features/admin/pages/RegistrationsPage').then(m => ({ default: m.RegistrationsPage })));
 const AdminSavingsPage = lazy(() => import('../features/admin/pages/SavingsPage').then(m => ({ default: m.AdminSavingsPage })));
 const AdminTransactionsPage = lazy(() => import('../features/admin/pages/TransactionsPage').then(m => ({ default: m.AdminTransactionsPage })));
+const AdminWalletsPage = lazy(() => import('../features/admin/pages/AdminWalletsPage').then(m => ({ default: m.AdminWalletsPage })));
 const InterestPage = lazy(() => import('../features/admin/pages/InterestPage').then(m => ({ default: m.InterestPage })));
 const InterestWorkflowPage = lazy(() => import('../features/admin/pages/InterestWorkflowPage').then(m => ({ default: m.InterestWorkflowPage })));
 const PayoutsPage = lazy(() => import('../features/admin/pages/PayoutsPage').then(m => ({ default: m.PayoutsPage })));
@@ -48,13 +50,13 @@ const ContentPage = lazy(() => import('../features/admin/pages/ContentPage').the
 
 /** Implemented pages. Any screen in SCREENS without an entry here renders ScaffoldPage. */
 const PAGES: Record<string, ReactElement> = {
-  '/': <HomePage />, '/about': <AboutPage />, '/how-it-works': <HowItWorksPage />, '/savings': <SavingsPage />, '/membership': <MembershipPage />, '/community-guidelines': <CommunityGuidelinesPage />, '/faqs': <FAQPage />, '/contact': <ContactPage />, '/login': <LoginPage />, '/register': <RegisterPage />, '/register/done': <RegistrationDonePage />, '/login/pending': <AwaitingApprovalPage />,
+  '/': <HomePage />, '/about': <AboutPage />, '/how-it-works': <HowItWorksPage />, '/savings': <Navigate to="/how-it-works" replace />, '/membership': <MembershipPage />, '/community-guidelines': <CommunityGuidelinesPage />, '/faqs': <FAQPage />, '/contact': <ContactPage />, '/login': <LoginPage />, '/forgot-password': <ForgotPasswordPage />, '/reset-password': <ResetPasswordPage />, '/register': <RegisterPage />, '/register/done': <RegistrationDonePage />, '/login/pending': <AwaitingApprovalPage />,
   '/member': <MemberHomePage />, '/member/savings': <MemberSavingsPage />, '/member/contribute': <ContributePage />, '/member/contribute/review': <ReviewPaymentPage />, '/member/contribute/result': <PaymentResultPage />,
   '/member/wallet': <WalletPage />,
   '/member/activity': <ActivityPage />, '/member/activity/:id': <ReceiptPage />, '/member/notifications': <NotificationsPage />,
   '/member/profile': <ProfilePage />, '/member/support': <SupportPage />, '/member/payout': <PayoutPage />, '/member/payout/payout-day': <PayoutDayPage />,
   '/admin': <AdminDashboardPage />, '/admin/members': <MembersPage />, '/admin/members/:id': <MemberDetailPage />, '/admin/registrations': <RegistrationsPage />,
-  '/admin/savings': <AdminSavingsPage />, '/admin/transactions': <AdminTransactionsPage />,
+  '/admin/savings': <AdminSavingsPage />, '/admin/transactions': <AdminTransactionsPage />, '/admin/wallets': <AdminWalletsPage />,
   '/admin/interest': <InterestPage />, '/admin/interest/:year': <InterestWorkflowPage />,
   '/admin/payouts': <PayoutsPage />, '/admin/payouts/:id': <PayoutBatchPage />,
   '/admin/reports': <ReportsPage />, '/admin/referrals': <ReferralsPage />, '/admin/audit-log': <AuditLogPage />,
@@ -63,7 +65,7 @@ const PAGES: Record<string, ReactElement> = {
 /** Member and admin pages load on demand (separate chunks) so website visitors don't download portal code. */
 const element = (path: string) => <Suspense fallback={<LoadingScreen />}>{PAGES[path] ?? <ScaffoldPage path={path} />}</Suspense>;
 const children = (filter: (p: string) => boolean): RouteObject[] => SCREENS.filter(s => filter(s.path)).map(s => ({ path: s.path, element: element(s.path) }));
-const AUTH_ONLY = ['/login', '/register'];
+const AUTH_ONLY = ['/login', '/forgot-password', '/reset-password', '/register'];
 
 export const router = createBrowserRouter([
   {

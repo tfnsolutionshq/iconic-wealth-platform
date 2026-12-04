@@ -17,6 +17,7 @@ import {
   PiggyBank,
   Settings,
   Users,
+  Wallet,
   X,
 } from "lucide-react";
 import type { AdminRole } from "@/domain/entities";
@@ -34,6 +35,7 @@ const GROUPS = [
       [Check, "Registrations", paths.admin.registrations],
       [PiggyBank, "Savings", paths.admin.savings],
       [List, "Transactions", paths.admin.transactions],
+      [Wallet, "Wallet", paths.admin.wallets],
     ],
   ],
   [
@@ -425,7 +427,7 @@ export function AdminPageHeader({
               .join("")}
           </span>
           <span className="hidden flex-col text-left sm:flex">
-            <b className="text-[13px]">{admin.name}</b>
+            <b className="text-[13px]">{admin.email || admin.name}</b>
             <span className="text-[11px] font-semibold text-mute">
               {roleLabel(admin.role)}
             </span>

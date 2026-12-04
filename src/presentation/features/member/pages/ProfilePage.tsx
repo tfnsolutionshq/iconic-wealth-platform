@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Banknote,
+  Check,
   ChevronRight,
   KeyRound,
   Landmark,
@@ -25,6 +26,7 @@ import {
   TextField,
 } from "../../../design-system";
 import { paths } from "../../../routes/paths";
+import { BankSelect } from "../components/BankSelect";
 
 const CHANGE_OPTIONS: ChangeField[] = [
   "Phone number",
@@ -88,6 +90,24 @@ export function ProfilePage() {
       cancelled = true;
     };
   }, [reqField, banks.length, repos]);
+
+  useEffect(() => {
+    if (!member || member.payoutAccount || !repos.payout.getPayoutAccount) {
+      return;
+    }
+    let cancelled = false;
+    repos.payout
+      .getPayoutAccount(member.id)
+      .then((acct) => {
+        if (!cancelled && acct) {
+          updateMember({ ...member, payoutAccount: acct });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [member, repos.payout, updateMember]);
 
   const [pwOpen, setPwOpen] = useState(false);
   const [pwCurrent, setPwCurrent] = useState("");
@@ -304,13 +324,16 @@ export function ProfilePage() {
               <span className="flex min-w-0 flex-1 flex-col">
                 <b>
                   {member.payoutAccount.bankName} ••••{" "}
-                  {member.payoutAccount.accountNumber.slice(-4)}
+                  {member.payoutAccount.lastFour ??
+                    member.payoutAccount.accountNumber.slice(-4)}
                 </b>
                 <span className="text-[13px] font-semibold text-mute">
                   {member.payoutAccount.accountName}
                 </span>
               </span>
-              <Pill tone="ok">Verified</Pill>
+              <Pill tone="ok" icon={<Check size={12} />}>
+                Verified
+              </Pill>
             </div>
             <button
               className="self-start text-sm font-bold text-brand"
@@ -328,11 +351,12 @@ export function ProfilePage() {
               <span className="flex min-w-0 flex-1 flex-col">
                 <b>Payout account on file</b>
                 <span className="text-[13px] font-semibold text-mute">
-                  Your verified bank account for year-end payouts and
-                  withdrawals.
+                  Your verified bank account for withdrawals.
                 </span>
               </span>
-              <Pill tone="ok">Verified</Pill>
+              <Pill tone="ok" icon={<Check size={12} />}>
+                Verified
+              </Pill>
             </div>
             <button
               className="self-start text-sm font-bold text-brand"
@@ -421,11 +445,11 @@ export function ProfilePage() {
         />
         {isPayoutReq ? (
           <>
-            <SelectField
+            <BankSelect
               label="New bank"
               value={reqBankCode}
-              onChange={(e) => setReqBankCode(e.target.value)}
-              options={banks.map((b) => ({ value: b.code, label: b.name }))}
+              onChange={setReqBankCode}
+              banks={banks}
               placeholder={
                 banks.length
                   ? "Select your bank"

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus } from "lucide-react";
+import { Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { InterestWorkflow, InterestYearSummary } from "@/domain/entities";
 import {
   formatNaira,
@@ -8,6 +8,7 @@ import {
   interestWizardProgress,
 } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
+import { useToast } from "../../../contexts/ToastContext";
 import { Button, Card, DataTable, LoadingScreen, Modal, Pill } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { paths } from "../../../routes/paths";
@@ -64,60 +65,60 @@ const formatApprovedAt = (value?: string | null) => {
 /** ADM-15: one interest configuration per savings year. */
 export function InterestPage() {
   const { repos } = useServices();
+  const toast = useToast();
   const navigate = useNavigate();
   const [years, setYears] = useState<InterestRow[]>([]);
   const [workflow, setWorkflow] = useState<InterestWorkflow | null>(null);
   const [done, setDone] = useState(0);
   const [confirm, setConfirm] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<InterestRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const current = years.find((y) => y.year === CURRENT_YEAR);
 
-  useEffect(() => {
-    let live = true;
+  const loadInterest = useCallback(async () => {
     setLoading(true);
-    repos.admin
-      .listInterest()
-      .then((data) => {
-        if (!live) return;
-        // Show one row for the active year even before a config exists on the
-        // server, exactly like the prototype's always-present current-year row.
-        const rows = data.some((y) => y.year === CURRENT_YEAR)
-          ? data
-          : [...data, currentYearPlaceholder()];
-        setYears(rows);
-        const target = rows.find((y) => y.year === CURRENT_YEAR);
-        if (!target?.id) {
-          setWorkflow(null);
-          setDone(0);
-          return;
-        }
-        return repos.admin
-          .getInterest(target.id)
-          .then(
-            ({ workflow: currentWorkflow }) => {
-              if (!live) return;
-              setWorkflow(currentWorkflow);
-              setDone(interestWizardProgress(currentWorkflow).done);
-            },
-            () => {
-              if (live) {
-                setWorkflow(null);
-                setDone(0);
-              }
-            },
-          );
-      })
-      .catch(() => {
-        if (live) setYears([]);
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
-
-    return () => {
-      live = false;
-    };
+    setError(null);
+    try {
+      const data = await repos.admin.listInterest();
+      // Show one row for the active year even before a config exists on the
+      // server, exactly like the prototype's always-present current-year row.
+      const rows = data.some((y) => y.year === CURRENT_YEAR)
+        ? data
+        : [...data, currentYearPlaceholder()];
+      setYears(rows);
+      const target = rows.find((y) => y.year === CURRENT_YEAR);
+      if (!target?.id) {
+        setWorkflow(null);
+        setDone(0);
+        return;
+      }
+      try {
+        const { workflow: currentWorkflow } = await repos.admin.getInterest(
+          target.id,
+        );
+        setWorkflow(currentWorkflow);
+        setDone(interestWizardProgress(currentWorkflow).done);
+      } catch {
+        setWorkflow(null);
+        setDone(0);
+      }
+    } catch (e) {
+      setYears([]);
+      setError(
+        e instanceof Error && e.message
+          ? e.message
+          : "We couldn’t load interest configurations.",
+      );
+    } finally {
+      setLoading(false);
+    }
   }, [repos]);
+
+  useEffect(() => {
+    void loadInterest();
+  }, [loadInterest]);
 
   const configId = (y: InterestYearSummary) => {
     const status = statusOf(y);
@@ -158,6 +159,28 @@ export function InterestPage() {
   const newConfig = async () => {
     if (current && statusOf(current) !== "Not started") setConfirm(true);
     else navigate(paths.admin.interestConfig(current?.id ?? CURRENT_YEAR));
+  };
+
+  const handleDeleteDraft = async () => {
+    if (!deleteTarget?.id || !repos.admin.deleteInterestConfig) return;
+    setDeleting(true);
+    try {
+      await repos.admin.deleteInterestConfig(deleteTarget.id);
+      try {
+        window.localStorage.removeItem(
+          `iwh:interest-config-id:${deleteTarget.year}`,
+        );
+      } catch {
+        // ignore storage errors
+      }
+      toast(`Draft interest configuration for ${deleteTarget.year} deleted.`);
+      setDeleteTarget(null);
+      await loadInterest();
+    } catch (e) {
+      toast((e as Error).message || "Could not delete draft configuration.");
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -208,6 +231,21 @@ export function InterestPage() {
 
         {loading ? (
           <LoadingScreen label="Loading interest configurations…" />
+        ) : error ? (
+          <Card className="mx-auto flex max-w-xl flex-col items-start gap-3 p-6">
+            <b className="text-base text-ink">
+              We couldn’t load interest configurations
+            </b>
+            <p className="text-sm font-semibold text-mute">{error}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<RefreshCw size={15} />}
+              onClick={() => void loadInterest()}
+            >
+              Try again
+            </Button>
+          </Card>
         ) : (
           <DataTable<InterestRow>
             padding="relaxed"
@@ -275,20 +313,39 @@ export function InterestPage() {
               {
                 header: "",
                 render: (y) => (
-                  <Button
-                    size="sm"
-                    variant={
-                      y.year === CURRENT_YEAR && statusOf(y) === "Not started"
-                        ? "primary"
-                        : "outline"
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigate(paths.admin.interestConfig(configId(y)));
-                    }}
+                  <span
+                    className="inline-flex items-center gap-2"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    {cta(y)}
-                  </Button>
+                    <Button
+                      size="sm"
+                      variant={
+                        y.year === CURRENT_YEAR && statusOf(y) === "Not started"
+                          ? "primary"
+                          : "outline"
+                      }
+                      onClick={() =>
+                        navigate(paths.admin.interestConfig(configId(y)))
+                      }
+                    >
+                      {cta(y)}
+                    </Button>
+                    {!y.placeholder &&
+                      y.id &&
+                      statusOf(y) === "Draft" &&
+                      repos.admin.deleteInterestConfig && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="text-fail"
+                          icon={<Trash2 size={14} />}
+                          aria-label={`Delete ${y.year} draft`}
+                          onClick={() => setDeleteTarget(y)}
+                        >
+                          Delete
+                        </Button>
+                      )}
+                  </span>
                 ),
               },
             ]}
@@ -318,6 +375,31 @@ export function InterestPage() {
         <p className="leading-relaxed text-[#474252]">
           There is already an interest configuration for savings year{" "}
           {CURRENT_YEAR}. There can only be one per year.
+        </p>
+      </Modal>
+      <Modal
+        open={!!deleteTarget}
+        title={`Delete ${deleteTarget?.year ?? ""} draft configuration?`}
+        onClose={() => setDeleteTarget(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={deleting}
+              onClick={() => void handleDeleteDraft()}
+            >
+              {deleting ? "Deleting…" : "Delete draft"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm font-semibold leading-relaxed text-[#474252]">
+          This permanently removes the draft interest configuration for savings
+          year <b>{deleteTarget?.year}</b>. You can start a new configuration
+          for {deleteTarget?.year} at any time.
         </p>
       </Modal>
     </>

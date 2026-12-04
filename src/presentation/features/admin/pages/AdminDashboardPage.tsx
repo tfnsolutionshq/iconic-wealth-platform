@@ -36,10 +36,36 @@ export function AdminDashboardPage() {
   const navigate = useNavigate();
   const [year, setYear] = useState("2026");
   const [d, setD] = useState<Dashboard | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    repos.admin.dashboard(Number(year)).then(setD);
-  }, [repos, year]);
+    let live = true;
+    setLoading(true);
+    setError(null);
+    repos.admin
+      .dashboard(Number(year))
+      .then((res) => {
+        if (live) setD(res);
+      })
+      .catch((e) => {
+        if (live) {
+          setD(null);
+          setError(
+            e instanceof Error && e.message
+              ? e.message
+              : "Could not load dashboard data. Please check your connection and try again.",
+          );
+        }
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [repos, year, attempt]);
 
   const compliancePct = useMemo(() => {
     if (!d?.currentMonthCompliance) return 0;
@@ -64,9 +90,21 @@ export function AdminDashboardPage() {
           </div>
         }
       />
-      {!d ? (
+      {loading ? (
         <div className="px-4 py-5 sm:px-8 sm:py-6">
           <LoadingScreen label="Loading dashboard…" />
+        </div>
+      ) : error || !d ? (
+        <div className="px-4 py-5 sm:px-8 sm:py-6">
+          <Card className="mx-auto flex max-w-xl flex-col items-start gap-3 p-6">
+            <b className="text-base text-ink">We couldn’t load the dashboard</b>
+            <p className="text-sm font-semibold text-mute">
+              {error ?? "Something went wrong while fetching dashboard metrics."}
+            </p>
+            <Button size="md" onClick={() => setAttempt((a) => a + 1)}>
+              Try again
+            </Button>
+          </Card>
         </div>
       ) : (
         <div className="flex flex-col gap-5 px-4 py-5 sm:px-8 sm:py-6">

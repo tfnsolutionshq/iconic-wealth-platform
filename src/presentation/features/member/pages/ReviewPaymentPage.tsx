@@ -149,7 +149,7 @@ export function ReviewPaymentPage() {
       const intent = await repos.contribution.initiate(
         member.id,
         activeYear,
-        b.total,
+        draft.amount,
         method,
       );
 
