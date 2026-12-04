@@ -49,6 +49,8 @@ export function ContributePage() {
   const minimum = dashboard?.settings.minimumPerPayment ?? DEFAULT_MIN;
 
   const isCatchUpMode = viewState?.isCatchUpMode ?? false;
+  const seasonClosed = viewState?.seasonClosed ?? false;
+  const seasonClosedReason = viewState?.seasonClosedReason ?? null;
   const joinMonthName = viewState?.joinMonthName ?? null;
   const lastCatchUpMonthName = viewState?.lastCatchUpMonthName ?? null;
 
@@ -143,7 +145,13 @@ export function ContributePage() {
         <h1 className="text-[19px] font-extrabold">Contribute</h1>
       </div>
 
-      {isCatchUpMode ? (
+      {seasonClosed ? (
+        <Banner tone="neutral" icon={<Clock size={20} />}>
+          <b>{activeYear} savings season closed.</b>{" "}
+          {seasonClosedReason ??
+            "Interest and payout for this savings year have concluded. Contributions will reopen for the next savings season."}
+        </Banner>
+      ) : isCatchUpMode ? (
         <Banner tone="warn" icon={<History size={20} />}>
           <b>Catch-up first.</b>{" "}
           {joinMonthName && lastCatchUpMonthName ? (
@@ -269,13 +277,14 @@ export function ContributePage() {
 
       <Button
         full
-        disabled={!isValid}
+        disabled={seasonClosed || !isValid}
         onClick={() => {
+          if (seasonClosed) return;
           draft.setAmount(amount);
           navigate(paths.member.review);
         }}
       >
-        Review payment
+        {seasonClosed ? "Contributions closed" : "Review payment"}
       </Button>
 
       <Modal

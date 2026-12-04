@@ -170,7 +170,7 @@ function mergeCalculationResult(
   };
 }
 
-type BandDraft = { min: string; max: string; rate: string };
+type BandDraft = { min: string; max: string; rate: string; noLimit?: boolean };
 type PickerEligibility = "All" | Eligibility;
 const formatCommaDigits = (value: string) => {
   const digits = value.replace(/\D/g, "");
@@ -184,6 +184,7 @@ const bandToDraft = (b: InterestBand): BandDraft => ({
       ? ""
       : formatCommaDigits(String(Math.round(b.maxKobo / 100))),
   rate: String(b.rate),
+  noLimit: b.maxKobo == null,
 });
 const rateLabel = (w: InterestWorkflow) =>
   w.rateMode === "Contribution ranges"
@@ -237,8 +238,9 @@ function BandSummary({ bands }: { bands: InterestBand[] }) {
       {bands.map((b, i) => (
         <div key={i} className="flex justify-between gap-3">
           <span className="font-semibold text-mute">
-            {formatNaira(b.minKobo)} –{" "}
-            {b.maxKobo == null ? "No limit" : formatNaira(b.maxKobo)}
+            {b.maxKobo == null
+              ? `${formatNaira(b.minKobo)} and above`
+              : `${formatNaira(b.minKobo)} – ${formatNaira(b.maxKobo)}`}
           </span>
           <b>{b.rate}%</b>
         </div>
@@ -1251,8 +1253,8 @@ export function InterestWorkflowPage() {
         toast("Enter a starting amount for every range.");
         return;
       }
-      if (parsedBands[0].minKobo !== MIN_BAND_KOBO) {
-        toast("The lowest contribution range must start at ₦10,000.");
+      if (parsedBands[0].minKobo < MIN_BAND_KOBO) {
+        toast("The lowest contribution range must be at least ₦10,000.");
         return;
       }
       for (let i = 0; i < parsedBands.length; i++) {
@@ -1677,99 +1679,135 @@ export function InterestWorkflowPage() {
                     disabled={locked}
                     onClick={() =>
                       setBands((prev) => [
-                        ...prev,
-                        { min: "", max: "", rate: "" },
+                        ...prev.map((x) => ({ ...x, noLimit: false })),
+                        { min: "", max: "", rate: "", noLimit: false },
                       ])
                     }
                   >
                     Add range
                   </Button>
                 </div>
-                {bands.map((b, i) => (
-                  <div
-                    key={i}
-                    className="grid gap-3 rounded-2xl border-[1.5px] border-line bg-soft p-3.5 sm:grid-cols-[1fr_1fr_0.85fr_auto] sm:items-start"
-                  >
-                    <TextField
-                      label="From (₦)"
-                      inputMode="numeric"
-                      placeholder="e.g. 120,001"
-                      value={i === 0 ? "10,000" : b.min}
-                      hint={i === 0 ? "Lowest amount" : undefined}
-                      disabled={locked || i === 0}
-                      onChange={(e) =>
-                        setBands((prev) =>
-                          prev.map((x, k) =>
-                            k === i
-                              ? { ...x, min: formatCommaDigits(e.target.value) }
-                              : x,
-                          ),
-                        )
-                      }
-                    />
-                    <TextField
-                      label="To (₦)"
-                      inputMode="numeric"
-                      placeholder={
-                        i === bands.length - 1 ? "No limit" : "e.g. 100,000"
-                      }
-                      value={b.max}
-                      disabled={locked}
-                      onChange={(e) =>
-                        setBands((prev) =>
-                          prev.map((x, k) =>
-                            k === i
-                              ? { ...x, max: formatCommaDigits(e.target.value) }
-                              : x,
-                          ),
-                        )
-                      }
-                    />
-                    <TextField
-                      label="Rate (%)"
-                      inputMode="decimal"
-                      placeholder="e.g. 10"
-                      value={b.rate}
-                      disabled={locked}
-                      onChange={(e) =>
-                        setBands((prev) =>
-                          prev.map((x, k) =>
-                            k === i
-                              ? {
-                                  ...x,
-                                  rate: e.target.value
-                                    .replace(/[^\d.]/g, "")
-                                    .replace(/(\..*)\./g, "$1"),
-                                }
-                              : x,
-                          ),
-                        )
-                      }
-                    />
-                    <div className="sm:pt-[26px]">
-                      <Button
-                        variant="outline"
-                        size="md"
-                        className="w-full sm:w-auto"
-                        disabled={locked || bands.length === 1}
-                        onClick={() =>
+                {bands.map((b, i) => {
+                  const isLast = i === bands.length - 1;
+                  const isOpenEnded = isLast && Boolean(b.noLimit);
+                  return (
+                    <div
+                      key={i}
+                      className="grid gap-3 rounded-2xl border-[1.5px] border-line bg-soft p-3.5 sm:grid-cols-[1fr_1fr_0.85fr_auto] sm:items-start"
+                    >
+                      <TextField
+                        label="From (₦)"
+                        inputMode="numeric"
+                        placeholder={
+                          i === 0 ? "e.g. 10,000 or 3,000,000" : "e.g. 120,001"
+                        }
+                        value={b.min}
+                        disabled={locked}
+                        onChange={(e) =>
                           setBands((prev) =>
-                            prev
-                              .filter((_, k) => k !== i)
-                              .map((x, k) =>
-                                k === 0 ? { ...x, min: "10,000" } : x,
-                              ),
+                            prev.map((x, k) =>
+                              k === i
+                                ? {
+                                    ...x,
+                                    min: formatCommaDigits(e.target.value),
+                                  }
+                                : x,
+                            ),
                           )
                         }
-                      >
-                        Remove
-                      </Button>
+                      />
+                      <div className="flex flex-col gap-1.5">
+                        <TextField
+                          label="To (₦)"
+                          inputMode="numeric"
+                          placeholder={
+                            isOpenEnded
+                              ? "∞ No upper limit (and above)"
+                              : "e.g. 120,000"
+                          }
+                          value={isOpenEnded ? "" : b.max}
+                          disabled={locked || isOpenEnded}
+                          onChange={(e) =>
+                            setBands((prev) =>
+                              prev.map((x, k) =>
+                                k === i
+                                  ? {
+                                      ...x,
+                                      max: formatCommaDigits(e.target.value),
+                                      noLimit: false,
+                                    }
+                                  : x,
+                              ),
+                            )
+                          }
+                        />
+                        {isLast && (
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-mute">
+                            <input
+                              type="checkbox"
+                              className="size-3.5 accent-brand"
+                              checked={isOpenEnded}
+                              disabled={locked}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setBands((prev) =>
+                                  prev.map((x, k) =>
+                                    k === i
+                                      ? {
+                                          ...x,
+                                          noLimit: checked,
+                                          max: checked ? "" : x.max,
+                                        }
+                                      : x,
+                                  ),
+                                );
+                              }}
+                            />
+                            <span>No upper limit (∞)</span>
+                          </label>
+                        )}
+                      </div>
+                      <TextField
+                        label="Rate (%)"
+                        inputMode="decimal"
+                        placeholder="e.g. 10"
+                        value={b.rate}
+                        disabled={locked}
+                        onChange={(e) =>
+                          setBands((prev) =>
+                            prev.map((x, k) =>
+                              k === i
+                                ? {
+                                    ...x,
+                                    rate: e.target.value
+                                      .replace(/[^\d.]/g, "")
+                                      .replace(/(\..*)\./g, "$1"),
+                                  }
+                                : x,
+                            ),
+                          )
+                        }
+                      />
+                      <div className="sm:pt-[26px]">
+                        <Button
+                          variant="outline"
+                          size="md"
+                          className="w-full sm:w-auto"
+                          disabled={locked || bands.length === 1}
+                          onClick={() =>
+                            setBands((prev) => prev.filter((_, k) => k !== i))
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
                 <p className="text-[13px] font-semibold leading-relaxed text-mute">
-                  The first range always starts at ₦10,000. Leave the last “To”
-                  blank for no upper limit.
+                  Start from any amount (minimum ₦10,000, e.g. ₦3,000,000
+                  upwards). Leave “To” blank on the last range for no upper
+                  limit (∞).
                 </p>
               </div>
             )}

@@ -28,19 +28,30 @@ export function BankSelect({
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const uniqueBanks = useMemo(() => {
+    const seen = new Set<string>();
+    return banks.filter((b) => {
+      const k = `${String(b.code ?? "").trim()}|${String(b.name ?? "").trim().toLowerCase()}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+  }, [banks]);
+
   const selected = useMemo(
-    () => banks.find((b) => b.code === value) ?? null,
-    [banks, value],
+    () => uniqueBanks.find((b) => b.code === value) ?? null,
+    [uniqueBanks, value],
   );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return banks;
-    return banks.filter(
+    if (!q) return uniqueBanks;
+    return uniqueBanks.filter(
       (b) =>
-        b.name.toLowerCase().includes(q) || b.code.toLowerCase().includes(q),
+        (b.name ?? "").toLowerCase().includes(q) ||
+        String(b.code ?? "").toLowerCase().includes(q),
     );
-  }, [banks, query]);
+  }, [uniqueBanks, query]);
 
   useEffect(() => {
     if (!open) return;
@@ -114,7 +125,7 @@ export function BankSelect({
             <Search size={15} className="shrink-0 text-mute" />
             <input
               ref={inputRef}
-              type="search"
+              type="text"
               autoComplete="off"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -139,11 +150,11 @@ export function BankSelect({
                 No bank matches “{query}”.
               </p>
             ) : (
-              filtered.map((b) => {
+              filtered.map((b, idx) => {
                 const isSelected = b.code === value;
                 return (
                   <button
-                    key={b.code}
+                    key={`${b.code}-${b.name}-${idx}`}
                     type="button"
                     role="option"
                     aria-selected={isSelected}

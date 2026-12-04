@@ -95,18 +95,56 @@ export function PaymentResultPage() {
   const reference =
     t?.reference ?? urlRef ?? `IWH-C-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
-  // `t.amountKobo` from verify() is the gross amount paid (net_amount + platform_charge),
-  // while `savingsMonth.savedAmount` is the net amount credited to savings.
+  // `total_net` is the full net amount credited across all allocated months;
+  // `total_paid` is the total paid including platform charge.
+  const allocations =
+    verifiedData?.allocations && verifiedData.allocations.length > 0
+      ? verifiedData.allocations
+      : t?.allocations && t.allocations.length > 0
+        ? t.allocations.map((a) => ({
+            monthName: MONTHS[a.month] ?? MONTHS[currentMonth],
+            year: t.year || currentYear,
+            month: a.month,
+            amountKobo: a.amountKobo,
+          }))
+        : [];
+
+  const allocationsSumKobo = allocations.reduce((s, a) => s + a.amountKobo, 0);
   const amountSavedKobo =
-    verifiedData?.savingsMonth?.savedAmount || t?.amountKobo || 10_000_00;
-  const amountPaidKobo =
+    verifiedData?.totalNetKobo ||
+    allocationsSumKobo ||
+    verifiedData?.savingsMonth?.savedAmount ||
     t?.amountKobo ||
-    (amountSavedKobo + (t?.platformChargeKobo || 0));
+    10_000_00;
+  const chargeKobo =
+    verifiedData?.totalChargeKobo ?? t?.platformChargeKobo ?? 0;
+  const amountPaidKobo =
+    verifiedData?.totalPaidKobo ||
+    t?.amountKobo ||
+    amountSavedKobo + chargeKobo;
 
   const monthName =
+    allocations[0]?.monthName ||
     verifiedData?.savingsMonth?.monthName ||
-    (t?.allocations?.[0] ? MONTHS[t.allocations[0].month] : MONTHS[currentMonth]);
-  const appliedYear = verifiedData?.savingsMonth?.year || t?.year || currentYear;
+    MONTHS[currentMonth];
+  const appliedYear =
+    allocations[0]?.year ||
+    verifiedData?.savingsMonth?.year ||
+    t?.year ||
+    currentYear;
+
+  const formatMonthList = (names: string[]) => {
+    if (names.length === 0) return monthName;
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return `${names[0]} and ${names[1]}`;
+    return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  };
+  const isMultiMonth = allocations.length > 1;
+  const monthNamesList = formatMonthList(allocations.map((a) => a.monthName));
+  const appliedSummary = isMultiMonth
+    ? `${allocations.length} months (${monthNamesList} ${appliedYear})`
+    : `${monthName} ${appliedYear}`;
+
   const hasExplicitTarget =
     verifiedData?.savingsMonth?.targetAmount != null &&
     verifiedData.savingsMonth.targetAmount > 0;
@@ -124,9 +162,15 @@ export function PaymentResultPage() {
       memberName: `${member.firstName} ${member.lastName}`,
       kind: "Contribution",
       year: appliedYear,
-      allocations: [{ month: currentMonth as MonthIndex, amountKobo: amountSavedKobo }],
+      allocations:
+        allocations.length > 0
+          ? allocations.map((a) => ({
+              month: a.month,
+              amountKobo: a.amountKobo,
+            }))
+          : [{ month: currentMonth as MonthIndex, amountKobo: amountSavedKobo }],
       amountKobo: amountPaidKobo,
-      platformChargeKobo: t?.platformChargeKobo ?? 0,
+      platformChargeKobo: chargeKobo,
       status: "Successful",
       late: false,
       createdAt: now.toISOString(),
@@ -141,7 +185,9 @@ export function PaymentResultPage() {
       icon: <Check size={40} />,
       tile: "bg-brand-tint text-brand-dark",
       title: "Contribution recorded",
-      body: `${formatNaira(amountSavedKobo)} has been added to your ${monthName} savings.`,
+      body: isMultiMonth
+        ? `${formatNaira(amountSavedKobo)} has been added across ${allocations.length} months (${monthNamesList}).`
+        : `${formatNaira(amountSavedKobo)} has been added to your ${monthName} savings.`,
     },
     pending: {
       icon: <Clock size={40} />,
@@ -222,10 +268,33 @@ export function PaymentResultPage() {
       {(o === "success" || o === "failed") && (
         <Card className="w-full text-left">
           <KeyValue label="Amount paid" value={formatNaira(amountPaidKobo)} />
-          <KeyValue
-            label="Applied to"
-            value={`${monthName} ${appliedYear}`}
-          />
+          {o === "success" && (chargeKobo > 0 || isMultiMonth) && (
+            <KeyValue
+              label="Savings credited"
+              value={formatNaira(amountSavedKobo)}
+            />
+          )}
+          <KeyValue label="Applied to" value={appliedSummary} />
+          {o === "success" && isMultiMonth && (
+            <div className="my-2 flex flex-col gap-1.5 rounded-xl bg-soft p-3 text-sm">
+              <span className="text-xs font-extrabold uppercase tracking-wide text-mute">
+                Breakdown by month
+              </span>
+              {allocations.map((a, idx) => (
+                <div
+                  key={`${a.year}-${a.month}-${idx}`}
+                  className="flex items-center justify-between gap-2"
+                >
+                  <span className="font-semibold text-ink">
+                    {a.monthName} {a.year}
+                  </span>
+                  <b className="tabular-nums text-ink">
+                    {formatNaira(a.amountKobo)}
+                  </b>
+                </div>
+              ))}
+            </div>
+          )}
           <KeyValue
             label="Reference"
             value={<span className="font-mono text-sm">{reference}</span>}
