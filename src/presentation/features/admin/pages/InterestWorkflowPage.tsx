@@ -316,7 +316,7 @@ export function InterestWorkflowPage() {
   const [channels, setChannels] = useState<Record<keyof typeof NOTIFY_CHANNELS, boolean>>({
     InApp: true,
     Email: true,
-    WhatsApp: true,
+    WhatsApp: false,
   });
   const [q, setQ] = useState("");
   const [scope, setScope] = useState<InterestScope>("All members");
@@ -2497,15 +2497,21 @@ export function InterestWorkflowPage() {
               </p>
             </Card>
             <div className="grid gap-2 md:grid-cols-2">
-              {(Object.keys(channels) as (keyof typeof channels)[]).map((c) => (
-                <Checkbox
-                  key={c}
-                  checked={channels[c]}
-                  onChange={(v) => setChannels({ ...channels, [c]: v })}
-                >
-                  {c === "InApp" ? "In-app" : c}
-                </Checkbox>
-              ))}
+              {(Object.keys(channels) as (keyof typeof channels)[]).map((c) => {
+                const isDisabled = c === "WhatsApp";
+                return (
+                  <Checkbox
+                    key={c}
+                    checked={isDisabled ? false : channels[c]}
+                    disabled={isDisabled}
+                    onChange={(v) => {
+                      if (!isDisabled) setChannels({ ...channels, [c]: v });
+                    }}
+                  >
+                    {c === "InApp" ? "In-app" : c}
+                  </Checkbox>
+                );
+              })}
             </div>
             {w.notified ? (
               <div className="flex flex-col items-start gap-3">
