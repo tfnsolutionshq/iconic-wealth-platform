@@ -140,7 +140,7 @@ import type {
 import type { RegistrationDetails } from "@/domain/rules";
 import type { HttpClient } from "@/data/api/httpClient";
 import { ApiError, type ApiEnvelope } from "@/data/api/httpClient";
-import { ValidationError } from "@/domain/errors";
+import { UnauthorizedError, ValidationError } from "@/domain/errors";
 
 /**
  * Re-throws a transport-level `ApiError` as the domain's `ValidationError` when the
@@ -2364,10 +2364,18 @@ export class HttpAuthRepository implements AuthRepository {
       rethrowWithFieldErrors(error);
     }
     const data = envelope.data!;
+    const apiUser = data.user;
+    const rawStatus = (apiUser.status ?? "").toLowerCase();
+    if (rawStatus === "suspended" || rawStatus === "deactivated") {
+      this.onToken(null);
+      throw new UnauthorizedError(
+        "Your account has been suspended. Please contact support for assistance.",
+      );
+    }
+
     const token = data.token ?? data.access_token ?? "";
     this.onToken(token);
 
-    const apiUser = data.user;
     const mappedUser = mapApiLoginUser(apiUser);
     const session = buildLoginSession(mappedUser);
     // `user` stays in the API's snake_case shape for persistence; `session` is
@@ -2376,8 +2384,11 @@ export class HttpAuthRepository implements AuthRepository {
   }
 
   async logout() {
-    await this.http.post("/auth/logout");
-    this.onToken(null);
+    try {
+      await this.http.post("/auth/logout");
+    } finally {
+      this.onToken?.(null);
+    }
   }
   async requestPasswordReset(email: string): Promise<string | void> {
     const payload = await this.http.post<ApiEnvelope<null> | { message?: string }>(
@@ -2405,6 +2416,46 @@ export class HttpAuthRepository implements AuthRepository {
         password_confirmation: input.passwordConfirmation,
       },
     );
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
+  }
+  async changePassword(input: {
+    currentPassword: string;
+    password: string;
+    passwordConfirmation: string;
+  }): Promise<string | void> {
+    const payload = await this.http.put<
+      ApiEnvelope<unknown> | { message?: string }
+    >("/profile/password", {
+      current_password: input.currentPassword,
+      password: input.password,
+      password_confirmation: input.passwordConfirmation,
+    });
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
+  }
+  async updateProfile(input: {
+    stateOfResidence: string;
+    residentialAddress: string;
+    nextOfKinName: string;
+    relationship?: string;
+    nextOfKinPhone: string;
+  }): Promise<string | void> {
+    const payload = await this.http.patch<
+      ApiEnvelope<unknown> | { message?: string }
+    >("/auth/profile", {
+      state_of_residence: input.stateOfResidence,
+      residential_address: input.residentialAddress,
+      next_of_kin_name: input.nextOfKinName,
+      ...(input.relationship ? { relationship: input.relationship } : {}),
+      next_of_kin_phone: input.nextOfKinPhone,
+    });
     const msg =
       payload && typeof payload === "object" && "message" in payload
         ? payload.message
@@ -2541,6 +2592,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
       );
       const data = asRecord(unwrapData<unknown>(payload));
       const user = asRecord(data.user ?? data.member ?? data.registration ?? data);
+      const apiNextOfKin = asRecord(user.next_of_kin ?? user.nextOfKin);
       const submittedAt =
         readString(
           user.submitted_at,
@@ -2550,6 +2602,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
           data.submitted_at,
           data.created_at,
         ) ?? new Date().toISOString();
+      this.onToken?.(null);
       return {
         id: readString(user.id, data.id) ?? `REG-${Date.now()}`,
         firstName:
@@ -2573,15 +2626,22 @@ export class HttpRegistrationRepository implements RegistrationRepository {
           formatReferrer(r.referredBy) ||
           undefined,
         nextOfKin: {
-          name: r.nextOfKin.name,
-          relationship: r.nextOfKin.relationship,
-          phone: r.nextOfKin.phone,
+          name: readString(apiNextOfKin.name) || r.nextOfKin.name,
+          relationship:
+            readString(apiNextOfKin.relationship) || r.nextOfKin.relationship,
+          phone: readString(apiNextOfKin.phone) || r.nextOfKin.phone,
         },
         submittedAt,
         status: "New",
         memberId: readString(user.member_id, user.memberId) || undefined,
       };
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        this.onToken?.(null);
+        throw new UnauthorizedError(
+          "Your email verification expired. Please verify your email again to finish registering.",
+        );
+      }
       rethrowWithFieldErrors(error);
     }
   }
@@ -3544,7 +3604,7 @@ export class HttpContributionRepository implements ContributionRepository {
           month: a.month,
           amountKobo: a.amountKobo,
         })),
-        amountKobo: totalPaidKobo || totalNetKobo,
+        amountKobo: totalNetKobo || totalPaidKobo,
         platformChargeKobo: totalChargeKobo,
         status: txStatus,
         failureReason,
@@ -3569,7 +3629,33 @@ export class HttpContributionRepository implements ContributionRepository {
         targetMet: data?.target_met || sm?.target_met || false,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "";
+      const apiStatus = err instanceof ApiError ? err.status : 0;
+      const rawMsg = err instanceof Error ? err.message.trim() : "";
+      const isMachineCode =
+        rawMsg.length > 0 && /^[a-z0-9_.-]+$/i.test(rawMsg) && rawMsg.includes("_");
+
+      let status: TransactionStatus = "Processing";
+      let failureReason =
+        "We couldn’t confirm your payment status right now. Please don’t pay again — check Activity in a moment.";
+
+      if (apiStatus === 404) {
+        status = "Failed";
+        failureReason =
+          "We couldn’t find a payment with this reference. No money was taken.";
+      } else if (
+        apiStatus >= 400 &&
+        apiStatus < 500 &&
+        apiStatus !== 401 &&
+        apiStatus !== 408 &&
+        apiStatus !== 429
+      ) {
+        status = "Failed";
+        failureReason =
+          rawMsg && !isMachineCode
+            ? rawMsg
+            : "This payment could not be verified. No money was added to your savings.";
+      }
+
       const tx: Transaction = {
         id: reference,
         reference,
@@ -3580,10 +3666,8 @@ export class HttpContributionRepository implements ContributionRepository {
         allocations: [],
         amountKobo: 0,
         platformChargeKobo: 0,
-        status: "Failed",
-        failureReason:
-          msg ||
-          "Declined by your bank: insufficient funds. No money was taken and nothing was added to your savings.",
+        status,
+        failureReason,
         late: false,
         createdAt: new Date().toISOString(),
         paymentMethod: "Online",

@@ -2138,7 +2138,7 @@ export function InterestWorkflowPage() {
                             render: (r) => <b>{formatNaira(r.interestKobo)}</b>,
                           },
                           {
-                            header: "Eligibility",
+                            header: "Interest-Eligibility",
                             render: (r) =>
                               r.eligible ? (
                                 <Pill

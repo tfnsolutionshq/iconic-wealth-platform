@@ -39,6 +39,11 @@ export interface SavingsViewState {
   seasonClosed: boolean;
   /** Human-readable reason shown when `seasonClosed` is true. */
   seasonClosedReason: string | null;
+  /**
+   * True when the selected year is ahead of the backend's active savings year
+   * and the backend has not opened any month for it yet.
+   */
+  seasonNotStarted: boolean;
 }
 
 export interface SavingsDashboardData {
@@ -93,6 +98,7 @@ export function deriveSavingsViewState(
   months: SavingsMonth[],
   transactions: Transaction[],
   now: Date,
+  backendCurrentYear: number = now.getFullYear(),
 ): SavingsViewState {
   const { summary, activeMonth, nextPeriod, settings } = dashboard;
   const minimum = settings.minimumPerPayment;
@@ -174,26 +180,36 @@ export function deriveSavingsViewState(
   ) {
     const y = Number(member.joinedOn.slice(0, 4));
     const m = Number(member.joinedOn.slice(5, 7));
-    if (y >= 2025 && m >= 1 && m <= 12) {
+    if (y === year && m >= 1 && m <= 12) {
       memberJoinMonth = m;
     }
   }
   const calMonth = Math.min(now.getMonth() + 1, 11);
 
+  const hasBackendOpenPeriod = Boolean(
+    (activeMonth && activeMonth.year === year) ||
+      (nextPeriod && nextPeriod.year === year) ||
+      months.some((m) => m.status.toLowerCase() === "open"),
+  );
+  const seasonNotStarted = Boolean(
+    !hasBackendOpenPeriod && year > backendCurrentYear,
+  );
   let joinMonth: number | null = null;
-  if (explicitCatchMonths.length > 1) {
-    const maxCatch = Math.max(...explicitCatchMonths);
-    joinMonth = Math.min(11, maxCatch + 1);
-  } else if (hasAnyCatchSignal) {
-    const resolved =
-      journeyOpenMonth ??
-      (memberJoinMonth ? Math.min(memberJoinMonth, 11) : null) ??
-      calMonth;
-    joinMonth = Math.max(2, Math.min(11, resolved));
-  } else if (memberJoinMonth !== null && memberJoinMonth >= 2) {
-    joinMonth = Math.min(memberJoinMonth, 11);
-  } else if (activeMonth && activeMonth.month < calMonth) {
-    joinMonth = calMonth;
+  if (!seasonNotStarted) {
+    if (explicitCatchMonths.length > 1) {
+      const maxCatch = Math.max(...explicitCatchMonths);
+      joinMonth = Math.min(11, maxCatch + 1);
+    } else if (hasAnyCatchSignal) {
+      const resolved =
+        journeyOpenMonth ??
+        (memberJoinMonth ? Math.min(memberJoinMonth, 11) : null) ??
+        calMonth;
+      joinMonth = Math.max(2, Math.min(11, resolved));
+    } else if (memberJoinMonth !== null && memberJoinMonth >= 2) {
+      joinMonth = Math.min(memberJoinMonth, 11);
+    } else if (activeMonth && activeMonth.month < calMonth) {
+      joinMonth = calMonth;
+    }
   }
 
   const maxCatchUpMonths = joinMonth !== null ? Math.max(0, joinMonth - 1) : 0;
@@ -354,7 +370,7 @@ export function deriveSavingsViewState(
         savedAmount:
           monthSavedAmount(nextPeriod.month) || nextPeriod.savedAmount,
       };
-    } else {
+    } else if (year === now.getFullYear()) {
       const startOpenMonthNum =
         joinMonth ?? journeyOpenMonth ?? Math.min(now.getMonth() + 1, 11);
       for (let mNum = startOpenMonthNum; mNum <= 11; mNum++) {
@@ -404,10 +420,11 @@ export function deriveSavingsViewState(
       tx.status !== "Failed",
   );
   const seasonClosed = Boolean(
-    payoutStep?.completed ||
-      payoutStep?.active ||
-      approvalStep?.completed ||
-      hasYearPayout,
+    !seasonNotStarted &&
+      (payoutStep?.completed ||
+        payoutStep?.active ||
+        approvalStep?.completed ||
+        hasYearPayout),
   );
   const seasonClosedReason = seasonClosed
     ? payoutStep?.completed || hasYearPayout
@@ -432,6 +449,7 @@ export function deriveSavingsViewState(
     openPeriod,
     seasonClosed,
     seasonClosedReason,
+    seasonNotStarted,
   };
 }
 
@@ -540,10 +558,32 @@ export function useSavingsDashboard(
         ).length;
         const targetMetTotal = months.filter((m) => m.targetMet).length;
 
+        const backendOpenMonth =
+          months.find((m) => m.status.toLowerCase() === "open") ?? null;
+        const mappedOpenPeriod: SavingsPeriod | null = backendOpenMonth
+          ? {
+              id: backendOpenMonth.id,
+              year: monthsYear,
+              month: backendOpenMonth.month,
+              period: backendOpenMonth.period,
+              monthName: backendOpenMonth.monthName,
+              deadline: backendOpenMonth.deadline,
+              targetAmount: backendOpenMonth.targetAmount,
+              savedAmount: backendOpenMonth.savedAmount,
+              remainingAmount: backendOpenMonth.remainingAmount,
+              progressPercentage: backendOpenMonth.progressPercentage,
+              targetMet: backendOpenMonth.targetMet,
+              status: backendOpenMonth.status,
+              statusLabel: backendOpenMonth.statusLabel,
+              closeNote: backendOpenMonth.closeNote,
+              contributionsCount: backendOpenMonth.contributionsCount,
+            }
+          : null;
+
         dashboard = {
           ...rawDashboard,
           isCatchUp: false,
-          activeMonth: null,
+          activeMonth: mappedOpenPeriod,
           nextPeriod: null,
           summary: {
             ...rawDashboard.summary,
@@ -559,6 +599,11 @@ export function useSavingsDashboard(
             ...rawDashboard.payoutJourney,
             year: monthsYear,
             payoutDate: `${monthsYear}-12-14`,
+            steps: (rawDashboard.payoutJourney?.steps ?? []).map((step) => ({
+              ...step,
+              completed: false,
+              active: false,
+            })),
           },
         };
       }
@@ -566,12 +611,15 @@ export function useSavingsDashboard(
       const recent = [...yearTransactions]
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         .slice(0, 3);
+      const backendCurrentYear =
+        rawDashboard.summary.year || now.getFullYear();
       const viewState = deriveSavingsViewState(
         member,
         dashboard,
         months,
         yearTransactions,
         now,
+        backendCurrentYear,
       );
       const nextData = { dashboard, months, recent, now, viewState };
       dashboardCache.set(cacheKey, nextData);

@@ -24,8 +24,10 @@ import {
   DEFAULT_SETTINGS,
   MONTHS,
   formatNaira,
+  formatNairaInput,
   formatShortDate,
   parseNairaInput,
+  sanitizeNairaInput,
 } from "@/domain/rules";
 import { paths } from "../../../routes/paths";
 
@@ -214,10 +216,16 @@ export function ContributePage() {
           <span className="shrink-0 text-mute">₦</span>
           <input
             id="amount"
-            inputMode="numeric"
+            inputMode="decimal"
             className="w-full min-w-0 bg-transparent tabular-nums outline-none"
-            value={amount ? (amount / 100).toLocaleString("en-NG") : ""}
-            onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+            value={
+              text !== null
+                ? formatNairaInput(text)
+                : amount
+                  ? (amount / 100).toLocaleString("en-NG")
+                  : ""
+            }
+            onChange={(e) => setText(sanitizeNairaInput(e.target.value))}
           />
         </div>
         {isValid ? (

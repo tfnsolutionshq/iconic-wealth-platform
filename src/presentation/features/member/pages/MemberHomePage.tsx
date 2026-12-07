@@ -78,7 +78,7 @@ export function MemberHomePage() {
   const [lockOpen, setLockOpen] = useState(false);
 
   const maxYear = Math.max(
-    BASE_SAVINGS_YEAR,
+    BASE_SAVINGS_YEAR + 1,
     clock.now().getFullYear(),
     data?.dashboard.summary.year ?? BASE_SAVINGS_YEAR,
   );
@@ -135,6 +135,7 @@ export function MemberHomePage() {
     openPeriod,
     seasonClosed,
     seasonClosedReason,
+    seasonNotStarted,
   } = viewState;
 
   const effectiveActiveMonth = openPeriod ?? activeMonth;
@@ -238,13 +239,17 @@ export function MemberHomePage() {
             Hello, {member.firstName}
           </h1>
         </div>
-        {seasonClosed ? (
+        {seasonClosed || seasonNotStarted ? (
           <Button
             size="md"
             variant="primary"
             icon={<Lock size={16} />}
             disabled
-            title={seasonClosedReason ?? undefined}
+            title={
+              seasonClosed
+                ? (seasonClosedReason ?? undefined)
+                : `Contributions for ${selectedYear} open in January ${selectedYear}.`
+            }
             className="hidden md:inline-flex"
           >
             Contribute
@@ -408,6 +413,25 @@ export function MemberHomePage() {
                   View year-end payout
                 </ButtonLink>
               </div>
+            </>
+          ) : seasonNotStarted ? (
+            <>
+              <div className="flex items-start gap-3">
+                <span className="flex size-10.5 shrink-0 items-center justify-center rounded-input bg-[#faefd4] text-[#8a5b0d]">
+                  <CalendarClock size={20} />
+                </span>
+                <div className="flex flex-1 flex-col gap-1">
+                  <b className="text-[16px] font-extrabold text-ink">
+                    {selectedYear} savings hasn’t started yet
+                  </b>
+                  <span className="text-[13px] leading-relaxed font-semibold text-mute">
+                    Contributions for {selectedYear} open in January {selectedYear}.
+                  </span>
+                </div>
+              </div>
+              <Button variant="outline" full disabled>
+                Opens January {selectedYear}
+              </Button>
             </>
           ) : isCatchUpMode ? (
             <>

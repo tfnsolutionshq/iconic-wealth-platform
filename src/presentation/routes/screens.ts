@@ -23,7 +23,6 @@ export const SCREENS: Screen[] = [
   { path: '/community-guidelines', title: 'Community Guidelines', area: 'website', status: 'implemented', prd: 'WEB-03', ref: '#/community-guidelines', notes: 'Iconic Wealth Hub community operational guidelines and terms.' },
   { path: '/faqs', title: 'FAQs', area: 'website', status: 'implemented', prd: 'WEB-07', ref: '#/faqs', notes: 'Category chips, live search, accordion.' },
   { path: '/contact', title: 'Contact', area: 'website', status: 'implemented', prd: 'WEB-08', ref: '#/contact', notes: 'Validated form with toast; WhatsApp + contact details card (CI-01).' },
-  { path: '/sitemap', title: 'Site map', area: 'website', status: 'scaffold', prd: 'WEB-15', ref: '#/sitemap' },
   { path: '/login', title: 'Log in', area: 'auth', status: 'implemented', prd: 'WEB-13', ref: '#/login' },
   { path: '/forgot-password', title: 'Forgot password', area: 'auth', status: 'implemented', prd: 'WEB-13', ref: '#/forgot-password', notes: 'Request password reset link via POST /auth/forgot-password.' },
   { path: '/reset-password', title: 'Reset password', area: 'auth', status: 'implemented', prd: 'WEB-13', ref: '#/reset-password', notes: 'Set new password from emailed reset link (?token=...&email=...).' },

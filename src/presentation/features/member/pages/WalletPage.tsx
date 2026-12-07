@@ -31,7 +31,12 @@ import type {
   WalletFilter,
   WalletWithdrawalFee,
 } from "@/domain/repositories";
-import { formatNaira, parseNairaInput } from "@/domain/rules";
+import {
+  formatNaira,
+  formatNairaInput,
+  parseNairaInput,
+  sanitizeNairaInput,
+} from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -153,7 +158,6 @@ function AmountField({
   error?: string;
   hint?: ReactNode;
 }) {
-  const n = text ? parseNairaInput(text) : 0;
   return (
     <div>
       <label htmlFor="wallet-amount" className="mb-2 block text-sm font-bold">
@@ -168,10 +172,10 @@ function AmountField({
         <span className="shrink-0 text-mute">₦</span>
         <input
           id="wallet-amount"
-          inputMode="numeric"
+          inputMode="decimal"
           className="w-full min-w-0 bg-transparent tabular-nums outline-none"
-          value={(n / 100).toLocaleString("en-NG")}
-          onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+          value={formatNairaInput(text)}
+          onChange={(e) => setText(sanitizeNairaInput(e.target.value))}
         />
       </div>
       {error ? (

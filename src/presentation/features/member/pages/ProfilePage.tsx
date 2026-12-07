@@ -4,6 +4,8 @@ import {
   Banknote,
   Check,
   ChevronRight,
+  Eye,
+  EyeOff,
   KeyRound,
   Landmark,
   LogOut,
@@ -113,6 +115,11 @@ export function ProfilePage() {
   const [pwCurrent, setPwCurrent] = useState("");
   const [pwNext, setPwNext] = useState("");
   const [pwConfirm, setPwConfirm] = useState("");
+  const [showPwCurrent, setShowPwCurrent] = useState(false);
+  const [showPwNext, setShowPwNext] = useState(false);
+  const [showPwConfirm, setShowPwConfirm] = useState(false);
+  const [pwBusy, setPwBusy] = useState(false);
+  const [pwError, setPwError] = useState<string | null>(null);
 
   if (!member) return <LoadingScreen />;
   const curState = state ?? member.stateOfResidence;
@@ -134,22 +141,43 @@ export function ProfilePage() {
       ? "Enter your residential address."
       : undefined;
 
-  const save = () => {
-    if (stateError || addressError || nokPhoneError || !curNokName.trim())
+  const save = async () => {
+    if (
+      saving ||
+      stateError ||
+      addressError ||
+      nokPhoneError ||
+      !curNokName.trim()
+    )
       return;
     setSaving(true);
-    updateMember({
-      ...member,
-      stateOfResidence: curState,
-      address: curAddress.trim(),
-      nextOfKin: {
-        ...member.nextOfKin,
-        name: curNokName.trim(),
-        phone: curNokPhone.trim(),
-      },
-    });
-    setSaving(false);
-    toast("Profile updated.");
+    try {
+      let msg: string | void = undefined;
+      if (repos.auth.updateProfile) {
+        msg = await repos.auth.updateProfile({
+          stateOfResidence: curState,
+          residentialAddress: curAddress.trim(),
+          nextOfKinName: curNokName.trim(),
+          relationship: member.nextOfKin.relationship || undefined,
+          nextOfKinPhone: curNokPhone.trim(),
+        });
+      }
+      updateMember({
+        ...member,
+        stateOfResidence: curState,
+        address: curAddress.trim(),
+        nextOfKin: {
+          ...member.nextOfKin,
+          name: curNokName.trim(),
+          phone: curNokPhone.trim(),
+        },
+      });
+      toast(msg || "Profile updated.");
+    } catch (e) {
+      toast((e as Error).message || "Could not update your profile.");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const openRequest = (f: ChangeField) => {
@@ -200,6 +228,30 @@ export function ProfilePage() {
     pwConfirm && pwConfirm !== pwNext ? "Passwords don’t match." : undefined;
   const pwValid =
     pwCurrent.length > 0 && isStrongPassword(pwNext) && pwNext === pwConfirm;
+
+  const handleChangePassword = async () => {
+    if (!pwValid || pwBusy) return;
+    setPwBusy(true);
+    setPwError(null);
+    try {
+      const msg = repos.auth.changePassword
+        ? await repos.auth.changePassword({
+            currentPassword: pwCurrent,
+            password: pwNext,
+            passwordConfirmation: pwConfirm,
+          })
+        : undefined;
+      setPwOpen(false);
+      setPwCurrent("");
+      setPwNext("");
+      setPwConfirm("");
+      toast(msg || "Password updated.");
+    } catch (e) {
+      setPwError((e as Error).message || "Could not update your password.");
+    } finally {
+      setPwBusy(false);
+    }
+  };
 
   const since = (() => {
     const d = new Date(member.joinedOn);
@@ -504,43 +556,73 @@ export function ProfilePage() {
       <Modal
         open={pwOpen}
         title="Change password"
-        onClose={() => setPwOpen(false)}
+        onClose={() => {
+          if (pwBusy) return;
+          setPwOpen(false);
+          setPwError(null);
+        }}
         footer={
           <>
             <Button
               variant="outline"
               size="md"
-              onClick={() => setPwOpen(false)}
+              disabled={pwBusy}
+              onClick={() => {
+                setPwOpen(false);
+                setPwError(null);
+              }}
             >
               Cancel
             </Button>
             <Button
               size="md"
-              disabled={!pwValid}
-              onClick={() => {
-                setPwOpen(false);
-                setPwCurrent("");
-                setPwNext("");
-                setPwConfirm("");
-                toast("Password updated.");
-              }}
+              disabled={!pwValid || pwBusy}
+              onClick={() => void handleChangePassword()}
             >
-              Update password
+              {pwBusy ? "Updating…" : "Update password"}
             </Button>
           </>
         }
       >
         <TextField
           label="Current password"
-          type="password"
+          type={showPwCurrent ? "text" : "password"}
           value={pwCurrent}
-          onChange={(e) => setPwCurrent(e.target.value)}
+          disabled={pwBusy}
+          onChange={(e) => {
+            setPwCurrent(e.target.value);
+            setPwError(null);
+          }}
+          trailing={
+            <button
+              type="button"
+              aria-label={showPwCurrent ? "Hide password" : "Show password"}
+              onClick={() => setShowPwCurrent((v) => !v)}
+              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
+            >
+              {showPwCurrent ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          }
         />
         <TextField
           label="New password"
-          type="password"
+          type={showPwNext ? "text" : "password"}
           value={pwNext}
-          onChange={(e) => setPwNext(e.target.value)}
+          disabled={pwBusy}
+          onChange={(e) => {
+            setPwNext(e.target.value);
+            setPwError(null);
+          }}
+          trailing={
+            <button
+              type="button"
+              aria-label={showPwNext ? "Hide password" : "Show password"}
+              onClick={() => setShowPwNext((v) => !v)}
+              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
+            >
+              {showPwNext ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          }
           error={
             pwNext && !isStrongPassword(pwNext)
               ? "Use at least 8 characters, with upper and lower case letters and a number."
@@ -549,11 +631,31 @@ export function ProfilePage() {
         />
         <TextField
           label="Confirm new password"
-          type="password"
+          type={showPwConfirm ? "text" : "password"}
           value={pwConfirm}
-          onChange={(e) => setPwConfirm(e.target.value)}
+          disabled={pwBusy}
+          onChange={(e) => {
+            setPwConfirm(e.target.value);
+            setPwError(null);
+          }}
+          trailing={
+            <button
+              type="button"
+              aria-label={showPwConfirm ? "Hide password" : "Show password"}
+              onClick={() => setShowPwConfirm((v) => !v)}
+              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
+            >
+              {showPwConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          }
           error={pwMismatch}
         />
+        {pwError && (
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-fail">
+            <TriangleAlert size={14} />
+            {pwError}
+          </p>
+        )}
         {pwNext && !isStrongPassword(pwNext) && (
           <p className="flex items-center gap-1.5 text-[13px] font-semibold text-mute">
             <TriangleAlert size={14} />

@@ -75,6 +75,20 @@ export interface AuthRepository {
   requestPasswordReset(email: string): Promise<string | void>;
   /** Completes password reset via POST /auth/reset-password. */
   resetPassword?(input: ResetPasswordInput): Promise<string | void>;
+  /** Changes the signed-in user's password via PUT /auth/profile/password. */
+  changePassword?(input: {
+    currentPassword: string;
+    password: string;
+    passwordConfirmation: string;
+  }): Promise<string | void>;
+  /** Updates editable profile fields (state, address, next of kin) via PATCH /auth/profile. */
+  updateProfile?(input: {
+    stateOfResidence: string;
+    residentialAddress: string;
+    nextOfKinName: string;
+    relationship?: string;
+    nextOfKinPhone: string;
+  }): Promise<string | void>;
 }
 
 export interface NewRegistration extends RegistrationDetails {
