@@ -135,6 +135,7 @@ import type {
   WalletRepository,
   WalletTransactionsPage,
   WalletTransactionsQuery,
+  WalletWithdrawalFee,
 } from "@/domain/repositories";
 import type { RegistrationDetails } from "@/domain/rules";
 import type { HttpClient } from "@/data/api/httpClient";
@@ -5587,6 +5588,41 @@ export class HttpWalletRepository implements WalletRepository {
   ): Promise<WalletEntry> {
     const res = await this.initiateFund(amountKobo);
     return res.transaction;
+  }
+
+  async getWithdrawalFee(amountKobo: Kobo): Promise<WalletWithdrawalFee> {
+    const amountNaira = Number((amountKobo / 100).toFixed(2));
+    const payload = await this.http.get<
+      | ApiEnvelope<{
+          amount?: string | number;
+          fee?: string | number;
+          total?: string | number;
+          available_balance?: string | number;
+          sufficient?: boolean;
+        }>
+      | {
+          amount?: string | number;
+          fee?: string | number;
+          total?: string | number;
+          available_balance?: string | number;
+          sufficient?: boolean;
+        }
+    >(
+      `/wallet/withdrawals/fee?amount=${encodeURIComponent(String(amountNaira))}`,
+    );
+    const d = unwrapData(payload);
+    const amt = d?.amount != null ? koboFromApi(d.amount) : amountKobo;
+    const fee = d?.fee != null ? koboFromApi(d.fee) : 0;
+    const total = d?.total != null ? koboFromApi(d.total) : amt + fee;
+    const available =
+      d?.available_balance != null ? koboFromApi(d.available_balance) : 0;
+    return {
+      amountKobo: amt,
+      feeKobo: fee,
+      totalKobo: total,
+      availableBalanceKobo: available,
+      sufficient: Boolean(d?.sufficient ?? available >= total),
+    };
   }
 
   async requestWithdrawal(

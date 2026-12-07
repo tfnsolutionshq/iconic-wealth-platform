@@ -365,6 +365,14 @@ export interface WalletFundVerified {
   balanceKobo?: Kobo;
 }
 
+export interface WalletWithdrawalFee {
+  amountKobo: Kobo;
+  feeKobo: Kobo;
+  totalKobo: Kobo;
+  availableBalanceKobo: Kobo;
+  sufficient: boolean;
+}
+
 export interface WalletRepository {
   /** Balances derived from the ledger; entries and withdrawals newest first. */
   getSnapshot(memberId: string): Promise<WalletSnapshot>;
@@ -378,6 +386,8 @@ export interface WalletRepository {
   verifyFund?(reference: string, amountKobo: Kobo): Promise<WalletFundVerified>;
   /** Member-initiated top-up (legacy/demo fallback). */
   requestTopUp(memberId: string, amountKobo: Kobo): Promise<WalletEntry>;
+  /** Calculates the withdrawal fee and sufficiency check (`GET /wallet/withdrawals/fee?amount=`). */
+  getWithdrawalFee?(amountKobo: Kobo): Promise<WalletWithdrawalFee>;
   /** Reserves the amount and targets the member's verified payout account; an admin disburses it later. */
   requestWithdrawal(
     memberId: string,

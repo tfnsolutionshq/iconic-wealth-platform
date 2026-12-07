@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -15,6 +16,7 @@ import {
   Download,
   Info,
   Landmark,
+  LoaderCircle,
   TriangleAlert,
   Wallet,
   X,
@@ -24,7 +26,11 @@ import type {
   WalletEntryKind,
   WalletSnapshot,
 } from "@/domain/entities";
-import type { PageMeta, WalletFilter } from "@/domain/repositories";
+import type {
+  PageMeta,
+  WalletFilter,
+  WalletWithdrawalFee,
+} from "@/domain/repositories";
 import { formatNaira, parseNairaInput } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
@@ -200,6 +206,10 @@ export function WalletPage() {
   const [verifyingRef, setVerifyingRef] = useState<string | null>(null);
   const [fundOpen, setFundOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
+  const [feeQuote, setFeeQuote] = useState<WalletWithdrawalFee | null>(null);
+  const [feeLoading, setFeeLoading] = useState(false);
+  const [feeError, setFeeError] = useState<string | null>(null);
+  const feeReqIdRef = useRef(0);
   const [statementOpen, setStatementOpen] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
@@ -290,6 +300,40 @@ export function WalletPage() {
       });
   }, [searchParams, setSearchParams, member, repos, toast, reloadAll]);
 
+  // Live withdrawal fee calculation (GET /wallet/withdrawals/fee?amount=...)
+  const parsedAmountKobo = amountText ? parseNairaInput(amountText) : 0;
+  useEffect(() => {
+    if (!withdrawOpen || parsedAmountKobo <= 0 || !repos.wallet.getWithdrawalFee) {
+      feeReqIdRef.current++;
+      setFeeQuote(null);
+      setFeeLoading(false);
+      setFeeError(null);
+      return;
+    }
+    const reqId = ++feeReqIdRef.current;
+    setFeeLoading(true);
+    setFeeError(null);
+    const timer = window.setTimeout(() => {
+      repos.wallet
+        .getWithdrawalFee!(parsedAmountKobo)
+        .then((res) => {
+          if (reqId !== feeReqIdRef.current) return;
+          setFeeQuote(res);
+        })
+        .catch((e: Error) => {
+          if (reqId !== feeReqIdRef.current) return;
+          setFeeQuote(null);
+          setFeeError(e.message || "Could not calculate withdrawal fee.");
+        })
+        .finally(() => {
+          if (reqId === feeReqIdRef.current) setFeeLoading(false);
+        });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [withdrawOpen, parsedAmountKobo, repos.wallet]);
+
   const statementEntries = useMemo(() => {
     const source = entries.length ? entries : (snap?.entries ?? []);
     return source.filter((e) => {
@@ -312,11 +356,17 @@ export function WalletPage() {
       ? "The start date must be on or before the end date."
       : undefined;
 
-  const amount = amountText ? parseNairaInput(amountText) : 0;
+  const amount = parsedAmountKobo;
   const openWithdraw = () => {
     setAmountText("");
+    setFeeQuote(null);
+    setFeeError(null);
     setWithdrawOpen(true);
   };
+  const effectiveAvailableKobo =
+    feeQuote?.availableBalanceKobo ?? snap.availableKobo;
+  const withdrawalFeeKobo = feeQuote?.feeKobo ?? 0;
+  const totalDeductedKobo = feeQuote?.totalKobo ?? amount + withdrawalFeeKobo;
   const fundError =
     amountText !== "" && amount <= 0
       ? "Enter an amount greater than ₦0."
@@ -324,9 +374,11 @@ export function WalletPage() {
   const withdrawError =
     amountText !== "" && amount <= 0
       ? "Enter an amount greater than ₦0."
-      : amountText !== "" && amount > snap.availableKobo
-        ? `Cannot be more than your available balance of ${formatNaira(snap.availableKobo)}.`
-        : undefined;
+      : feeQuote && !feeQuote.sufficient
+        ? `Insufficient balance for withdrawal + fee (${formatNaira(feeQuote.totalKobo)} total; available ${formatNaira(feeQuote.availableBalanceKobo)}).`
+        : amountText !== "" && amount > snap.availableKobo
+          ? `Cannot be more than your available balance of ${formatNaira(snap.availableKobo)}.`
+          : feeError ?? undefined;
 
   const fund = async () => {
     if (amount <= 0 || fundError || busy) return;
@@ -677,14 +729,22 @@ export function WalletPage() {
               </Button>
               <Button
                 size="md"
-                disabled={!!withdrawError || !amount || busy}
+                disabled={
+                  !!withdrawError ||
+                  !amount ||
+                  busy ||
+                  feeLoading ||
+                  (feeQuote !== null && !feeQuote.sufficient)
+                }
                 onClick={withdraw}
               >
                 {busy
                   ? "Submitting…"
-                  : amount > 0
-                    ? `Withdraw ${formatNaira(amount)}`
-                    : "Withdraw"}
+                  : feeLoading
+                    ? "Calculating fee…"
+                    : amount > 0
+                      ? `Withdraw ${formatNaira(amount)}`
+                      : "Withdraw"}
               </Button>
             </>
           ) : (
@@ -722,11 +782,34 @@ export function WalletPage() {
                   value={member.payoutAccount.accountName}
                 />
               )}
-              <KeyValue label="Withdrawal charges" value={formatNaira(0)} />
-              {amount > 0 && !withdrawError && (
+              <KeyValue
+                label="Paystack withdrawal charges"
+                value={
+                  feeLoading ? (
+                    <LoaderCircle
+                      size={16}
+                      className="inline animate-spin text-mute"
+                      aria-label="Calculating fee"
+                    />
+                  ) : feeQuote ? (
+                    formatNaira(feeQuote.feeKobo)
+                  ) : (
+                    "—"
+                  )
+                }
+              />
+              {amount > 0 && feeQuote && !feeLoading && (
+                <KeyValue
+                  label="Total deducted"
+                  value={<b>{formatNaira(totalDeductedKobo)}</b>}
+                />
+              )}
+              {amount > 0 && !withdrawError && !feeLoading && (
                 <KeyValue
                   label="Balance after withdrawal"
-                  value={formatNaira(snap.availableKobo - amount)}
+                  value={formatNaira(
+                    Math.max(0, effectiveAvailableKobo - totalDeductedKobo),
+                  )}
                 />
               )}
             </Card>
