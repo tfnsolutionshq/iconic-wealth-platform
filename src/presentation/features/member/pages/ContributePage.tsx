@@ -24,8 +24,10 @@ import {
   DEFAULT_SETTINGS,
   MONTHS,
   formatNaira,
+  formatNairaInput,
   formatShortDate,
   parseNairaInput,
+  sanitizeNairaInput,
 } from "@/domain/rules";
 import { paths } from "../../../routes/paths";
 
@@ -40,7 +42,7 @@ export function ContributePage() {
   const navigate = useNavigate();
   const draft = useContributionDraft();
   const member = session?.kind === "member" ? session.member : null;
-  const { data } = useSavingsDashboard(member);
+  const { data, error: loadError, reload } = useSavingsDashboard(member);
   const [howOpen, setHowOpen] = useState(false);
 
   const now = data?.now ?? new Date();
@@ -112,6 +114,28 @@ export function ContributePage() {
 
   if (!member) {
     return <p className="text-mute">Please log in to make a contribution.</p>;
+  }
+
+  if (loadError && !data) {
+    return (
+      <div className="mx-auto flex max-w-140 flex-col gap-4">
+        <div className="flex h-13 items-center gap-3">
+          <Link
+            to={paths.member.home}
+            aria-label="Back"
+            className="flex size-11 items-center justify-center rounded-full border-[1.5px] border-line bg-white"
+          >
+            <ChevronLeft size={20} />
+          </Link>
+          <h1 className="text-[19px] font-extrabold">Contribute</h1>
+        </div>
+        <Card className="flex flex-col items-start gap-3">
+          <b>We couldn’t load your savings details</b>
+          <p className="text-sm font-semibold text-mute">{loadError}</p>
+          <Button onClick={() => void reload()}>Try again</Button>
+        </Card>
+      </div>
+    );
   }
 
   if (!data) {
@@ -214,10 +238,16 @@ export function ContributePage() {
           <span className="shrink-0 text-mute">₦</span>
           <input
             id="amount"
-            inputMode="numeric"
+            inputMode="decimal"
             className="w-full min-w-0 bg-transparent tabular-nums outline-none"
-            value={amount ? (amount / 100).toLocaleString("en-NG") : ""}
-            onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+            value={
+              text !== null
+                ? formatNairaInput(text)
+                : amount
+                  ? (amount / 100).toLocaleString("en-NG")
+                  : ""
+            }
+            onChange={(e) => setText(sanitizeNairaInput(e.target.value))}
           />
         </div>
         {isValid ? (

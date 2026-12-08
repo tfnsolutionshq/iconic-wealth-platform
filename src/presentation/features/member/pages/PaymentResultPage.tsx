@@ -16,7 +16,7 @@ import { downloadReceiptPdf } from "../components/TransactionParts";
 
 
 export function PaymentResultPage() {
-  const { result } = useContributionDraft();
+  const { result, setAmount } = useContributionDraft();
   const { session, updateMember } = useAuth();
   const { repos } = useServices();
   const toast = useToast();
@@ -55,11 +55,14 @@ export function PaymentResultPage() {
     const isSuccess = verifiedData
       ? tx?.status === "Successful"
       : (result?.outcome ?? (urlRef ? "failed" : "success")) === "success";
+    if (isSuccess) {
+      setAmount(0);
+    }
     if (isSuccess && member.community === "Locked") {
       setUnlockedThisPayment(true);
       updateMember({ ...member, community: "Eligible" });
     }
-  }, [verifying, verifiedData, result, urlRef, member, updateMember]);
+  }, [verifying, verifiedData, result, urlRef, member, updateMember, setAmount]);
 
   if (!result && !urlRef) {
     return <ButtonLink to={paths.member.home} full>Return to dashboard</ButtonLink>;
@@ -111,17 +114,16 @@ export function PaymentResultPage() {
 
   const allocationsSumKobo = allocations.reduce((s, a) => s + a.amountKobo, 0);
   const amountSavedKobo =
-    verifiedData?.totalNetKobo ||
-    allocationsSumKobo ||
-    verifiedData?.savingsMonth?.savedAmount ||
-    t?.amountKobo ||
-    10_000_00;
+    verifiedData?.totalNetKobo ??
+    (allocationsSumKobo ||
+      verifiedData?.savingsMonth?.savedAmount ||
+      t?.amountKobo ||
+      0);
   const chargeKobo =
     verifiedData?.totalChargeKobo ?? t?.platformChargeKobo ?? 0;
   const amountPaidKobo =
-    verifiedData?.totalPaidKobo ||
-    t?.amountKobo ||
-    amountSavedKobo + chargeKobo;
+    verifiedData?.totalPaidKobo ??
+    (amountSavedKobo > 0 ? amountSavedKobo + chargeKobo : 0);
 
   const monthName =
     allocations[0]?.monthName ||
@@ -155,27 +157,38 @@ export function PaymentResultPage() {
 
   const downloadReceipt = () => {
     if (!member) return;
-    const tx: Transaction = t ?? {
-      id: reference,
-      reference,
-      memberId: member.id,
-      memberName: `${member.firstName} ${member.lastName}`,
-      kind: "Contribution",
-      year: appliedYear,
-      allocations:
-        allocations.length > 0
-          ? allocations.map((a) => ({
-              month: a.month,
-              amountKobo: a.amountKobo,
-            }))
-          : [{ month: currentMonth as MonthIndex, amountKobo: amountSavedKobo }],
-      amountKobo: amountPaidKobo,
-      platformChargeKobo: chargeKobo,
-      status: "Successful",
-      late: false,
-      createdAt: now.toISOString(),
-      paymentMethod: "Online",
-    };
+    const tx: Transaction = t
+      ? {
+          ...t,
+          amountKobo: amountSavedKobo || t.amountKobo,
+          platformChargeKobo: chargeKobo,
+        }
+      : {
+          id: reference,
+          reference,
+          memberId: member.id,
+          memberName: `${member.firstName} ${member.lastName}`,
+          kind: "Contribution",
+          year: appliedYear,
+          allocations:
+            allocations.length > 0
+              ? allocations.map((a) => ({
+                  month: a.month,
+                  amountKobo: a.amountKobo,
+                }))
+              : [
+                  {
+                    month: currentMonth as MonthIndex,
+                    amountKobo: amountSavedKobo,
+                  },
+                ],
+          amountKobo: amountSavedKobo,
+          platformChargeKobo: chargeKobo,
+          status: "Successful",
+          late: false,
+          createdAt: now.toISOString(),
+          paymentMethod: "Online",
+        };
     downloadReceiptPdf(tx, `${member.firstName} ${member.lastName}`);
     toast("Receipt downloaded.");
   };
@@ -267,14 +280,18 @@ export function PaymentResultPage() {
 
       {(o === "success" || o === "failed") && (
         <Card className="w-full text-left">
-          <KeyValue label="Amount paid" value={formatNaira(amountPaidKobo)} />
+          {amountPaidKobo > 0 && (
+            <KeyValue label="Amount paid" value={formatNaira(amountPaidKobo)} />
+          )}
           {o === "success" && (chargeKobo > 0 || isMultiMonth) && (
             <KeyValue
               label="Savings credited"
               value={formatNaira(amountSavedKobo)}
             />
           )}
-          <KeyValue label="Applied to" value={appliedSummary} />
+          {(o === "success" || allocations.length > 0) && (
+            <KeyValue label="Applied to" value={appliedSummary} />
+          )}
           {o === "success" && isMultiMonth && (
             <div className="my-2 flex flex-col gap-1.5 rounded-xl bg-soft p-3 text-sm">
               <span className="text-xs font-extrabold uppercase tracking-wide text-mute">

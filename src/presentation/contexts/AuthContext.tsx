@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useState,
+  type Context,
   type ReactNode,
 } from "react";
 import type { AdminRole, AdminUser, Member, Session } from "@/domain/entities";
@@ -29,7 +30,16 @@ interface AuthPayload {
   session: Session;
 }
 
-const AuthContext = createContext<AuthState | null>(null);
+// Preserve the Context identity across Vite HMR reloads (e.g. when a module
+// imported here like useSavingsDashboard is edited in dev) so mounted
+// AuthProvider instances and useAuth() consumers never split onto two contexts.
+const AUTH_CTX_KEY = "__iwh_auth_context__";
+const AuthContext: Context<AuthState | null> =
+  ((globalThis as Record<string, unknown>)[AUTH_CTX_KEY] as
+    | Context<AuthState | null>
+    | undefined) ??
+  ((globalThis as Record<string, unknown>)[AUTH_CTX_KEY] =
+    createContext<AuthState | null>(null));
 
 /** Keys used to persist the token, the raw API user and the app session. */
 const TOKEN_KEY = "iwh.token";

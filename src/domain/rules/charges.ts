@@ -9,14 +9,14 @@ import { naira } from './money';
  */
 export const DEFAULT_PLATFORM_CHARGE: Kobo = naira(100);
 
-/** The only payment channel that carries the platform charge. */
+/** Payment channels that carry the platform charge. */
 export const CHARGEABLE_METHOD: ContributionPaymentMethod = 'Online';
 
 export interface ChargeBreakdown { amount: Kobo; platformCharge: Kobo; total: Kobo }
 
-/** The platform charge for a payment method; zero for bank transfers and wallet payments. */
+/** The platform charge for a payment method; applies to Online and Bank Account transfers. */
 export function chargeForMethod(method: ContributionPaymentMethod, platformCharge: Kobo = DEFAULT_PLATFORM_CHARGE): Kobo {
-  return method === CHARGEABLE_METHOD ? platformCharge : 0;
+  return method === 'Online' || method === 'Bank Account' ? platformCharge : 0;
 }
 
 export function chargeBreakdown(amount: Kobo, platformCharge: Kobo = DEFAULT_PLATFORM_CHARGE, method: ContributionPaymentMethod = CHARGEABLE_METHOD): ChargeBreakdown {

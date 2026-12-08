@@ -418,14 +418,14 @@ export function PayoutBatchPage() {
         )}
         {b.status === "Processing" && (
           <Banner tone="info">
-            Disbursement in progress — mark transfers as paid or failed as they
-            settle.
+            Disbursement in progress — payouts are being credited directly to
+            member wallets.
           </Banner>
         )}
         {b.status === "Partial" && (
           <Banner tone="warn">
-            {failed} transfer{failed === 1 ? "" : "s"} failed. Retry them below,
-            or mark as paid with proof.
+            {failed} transfer{failed === 1 ? "" : "s"} failed. Select them below
+            to retry.
           </Banner>
         )}
 
@@ -523,35 +523,6 @@ export function PayoutBatchPage() {
                       Retry ({canRetrySelected.length})
                     </Button>
                   )}
-                  {canMarkPaidSelected.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={busy}
-                      onClick={() => {
-                        setMethod("Bank transfer");
-                        setProof("");
-                        setNote("");
-                        setBulkPaidOpen(true);
-                      }}
-                    >
-                      Mark paid ({canMarkPaidSelected.length})
-                    </Button>
-                  )}
-                  {canMarkFailedSelected.length > 0 && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-fail"
-                      disabled={busy}
-                      onClick={() => {
-                        setFailReason("");
-                        setBulkFailedOpen(true);
-                      }}
-                    >
-                      Mark failed ({canMarkFailedSelected.length})
-                    </Button>
-                  )}
                   <button
                     type="button"
                     onClick={() => setSelectedKeys([])}
@@ -635,77 +606,6 @@ export function PayoutBatchPage() {
                       )}
                     </span>
                   ),
-                },
-                {
-                  header: "Action",
-                  render: (r) => {
-                    const rowId = r.id || r.memberId;
-                    if (r.status === "Failed") {
-                      return (
-                        <span className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            disabled={busy}
-                            onClick={() =>
-                              act(
-                                () =>
-                                  repos.admin.retryPayout(
-                                    configKey,
-                                    rowId,
-                                    adminName,
-                                  ),
-                                `Transfer to ${r.memberName} retried.`,
-                              )
-                            }
-                          >
-                            Retry
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setManual(r);
-                              setMethod("Bank transfer");
-                              setProof("");
-                              setNote("");
-                            }}
-                          >
-                            Mark paid
-                          </Button>
-                        </span>
-                      );
-                    }
-                    if (r.status === "Pending") {
-                      return (
-                        <span className="flex flex-wrap gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
-                              setManual(r);
-                              setMethod("Bank transfer");
-                              setProof("");
-                              setNote("");
-                            }}
-                          >
-                            Mark paid
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="text-fail"
-                            onClick={() => {
-                              setFailRow(r);
-                              setFailReason("");
-                            }}
-                          >
-                            Mark failed
-                          </Button>
-                        </span>
-                      );
-                    }
-                    return <span className="text-xs font-semibold text-mute">—</span>;
-                  },
                 },
               ]}
             />

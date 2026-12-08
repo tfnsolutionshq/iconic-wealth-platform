@@ -32,16 +32,72 @@ function normalizeErrors(errors: unknown): Record<string, string[]> {
   return out;
 }
 
+/**
+ * Maps machine-readable backend error codes (e.g. `withdrawal_already_open`)
+ * to clear, user-friendly explanations so raw codes never surface in toasts or banners.
+ */
+const FRIENDLY_ERROR_CODES: Record<string, string> = {
+  withdrawal_already_open:
+    "You already have an open withdrawal request. You can’t have two open withdrawals at the same time — please wait for the current one to finish before requesting another.",
+  insufficient_balance:
+    "Your available balance isn’t enough to cover this amount and its charges.",
+  insufficient_funds:
+    "Your available balance isn’t enough to cover this amount and its charges.",
+  payout_account_required:
+    "Please add and verify a payout bank account in your Profile before requesting a withdrawal.",
+  bank_account_required:
+    "Please add and verify a payout bank account in your Profile before requesting a withdrawal.",
+  savings_contribution_not_found:
+    "We couldn’t find a payment with that reference.",
+  season_closed:
+    "This savings season is closed. Contributions will reopen for the next savings season.",
+  savings_season_closed:
+    "This savings season is closed. Contributions will reopen for the next savings season.",
+  month_locked:
+    "This savings month is already locked and can no longer accept contributions.",
+  month_closed:
+    "This savings month is closed and can no longer accept contributions.",
+  self_approval_not_allowed:
+    "You can’t approve a request you created. A different Super Admin must approve it.",
+  maker_cannot_approve:
+    "You can’t approve a request you created. A different Super Admin must approve it.",
+  duplicate_request:
+    "This request has already been submitted. Please refresh to see the latest status.",
+  already_processed:
+    "This request has already been processed. Please refresh to see the latest status.",
+  unauthenticated: "Your session has expired. Please log in again.",
+  token_expired: "Your session has expired. Please log in again.",
+  forbidden: "You don’t have permission to perform this action.",
+  unauthorized: "You don’t have permission to perform this action.",
+};
+
+export function humanizeApiMessage(message: string): string {
+  const trimmed = message.trim();
+  if (!trimmed) return trimmed;
+  const lower = trimmed.toLowerCase();
+  if (FRIENDLY_ERROR_CODES[lower]) return FRIENDLY_ERROR_CODES[lower];
+  // If the backend returned an unmapped snake_case machine code (e.g. "something_failed"),
+  // convert it to a readable sentence instead of showing raw underscores.
+  if (/^[a-z0-9]+(?:_[a-z0-9]+)+$/.test(trimmed)) {
+    const words = trimmed.replace(/_/g, " ");
+    return `${words.charAt(0).toUpperCase()}${words.slice(1)}. Please try again or contact support if this continues.`;
+  }
+  return trimmed;
+}
+
 function resolveErrorMessage(
   rawMessage: string | undefined,
   normalizedErrors: Record<string, string[]>,
   fallback: string,
 ): string {
-  const firstFieldErrors = Object.values(normalizedErrors).flat().filter(Boolean);
+  const firstFieldErrors = Object.values(normalizedErrors)
+    .flat()
+    .filter(Boolean)
+    .map(humanizeApiMessage);
   if (firstFieldErrors.length > 0) {
     return firstFieldErrors.join(" ");
   }
-  return rawMessage || fallback;
+  return rawMessage ? humanizeApiMessage(rawMessage) : fallback;
 }
 
 function fallbackMessage(status: number): string {

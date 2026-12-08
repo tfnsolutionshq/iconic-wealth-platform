@@ -31,7 +31,12 @@ import type {
   WalletFilter,
   WalletWithdrawalFee,
 } from "@/domain/repositories";
-import { formatNaira, parseNairaInput } from "@/domain/rules";
+import {
+  formatNaira,
+  formatNairaInput,
+  parseNairaInput,
+  sanitizeNairaInput,
+} from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -153,7 +158,6 @@ function AmountField({
   error?: string;
   hint?: ReactNode;
 }) {
-  const n = text ? parseNairaInput(text) : 0;
   return (
     <div>
       <label htmlFor="wallet-amount" className="mb-2 block text-sm font-bold">
@@ -168,10 +172,10 @@ function AmountField({
         <span className="shrink-0 text-mute">₦</span>
         <input
           id="wallet-amount"
-          inputMode="numeric"
+          inputMode="decimal"
           className="w-full min-w-0 bg-transparent tabular-nums outline-none"
-          value={(n / 100).toLocaleString("en-NG")}
-          onChange={(e) => setText(e.target.value.replace(/\D/g, ""))}
+          value={formatNairaInput(text)}
+          onChange={(e) => setText(sanitizeNairaInput(e.target.value))}
         />
       </div>
       {error ? (
@@ -209,6 +213,9 @@ export function WalletPage() {
   const [feeQuote, setFeeQuote] = useState<WalletWithdrawalFee | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
   const [feeError, setFeeError] = useState<string | null>(null);
+  const [withdrawSubmitError, setWithdrawSubmitError] = useState<string | null>(
+    null,
+  );
   const feeReqIdRef = useRef(0);
   const [statementOpen, setStatementOpen] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
@@ -361,6 +368,7 @@ export function WalletPage() {
     setAmountText("");
     setFeeQuote(null);
     setFeeError(null);
+    setWithdrawSubmitError(null);
     setWithdrawOpen(true);
   };
   const effectiveAvailableKobo =
@@ -439,6 +447,7 @@ export function WalletPage() {
   const withdraw = async () => {
     if (amount <= 0 || withdrawError || busy) return;
     setBusy(true);
+    setWithdrawSubmitError(null);
     try {
       await repos.wallet.requestWithdrawal(member.id, amount);
       toast(
@@ -448,7 +457,10 @@ export function WalletPage() {
       setAmountText("");
       await reloadAll();
     } catch (e) {
-      toast((e as Error).message || "Could not submit withdrawal request.");
+      const msg =
+        (e as Error).message || "Could not submit withdrawal request.";
+      setWithdrawSubmitError(msg);
+      toast(msg);
     } finally {
       setBusy(false);
     }
@@ -761,9 +773,17 @@ export function WalletPage() {
           </Banner>
         ) : (
           <>
+            {withdrawSubmitError && (
+              <Banner tone="fail" icon={<TriangleAlert size={20} />}>
+                {withdrawSubmitError}
+              </Banner>
+            )}
             <AmountField
               text={amountText}
-              setText={setAmountText}
+              setText={(v) => {
+                setAmountText(v);
+                if (withdrawSubmitError) setWithdrawSubmitError(null);
+              }}
               error={withdrawError}
               hint={`Available balance ${formatNaira(snap.availableKobo)}.`}
             />

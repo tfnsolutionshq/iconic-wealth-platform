@@ -32,13 +32,26 @@ const monthNames = [
 ];
 
 export function AdminDashboardPage() {
-  const { repos } = useServices();
+  const { repos, clock } = useServices();
   const navigate = useNavigate();
-  const [year, setYear] = useState("2026");
+  const currentYear = String(clock.now().getFullYear());
+  const [year, setYear] = useState(currentYear);
   const [d, setD] = useState<Dashboard | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const asOfLabel = useMemo(() => {
+    const now = clock.now();
+    const weekday = now.toLocaleDateString("en-GB", { weekday: "short" });
+    const day = now.getDate();
+    const month = now.toLocaleDateString("en-GB", { month: "short" });
+    const time = now.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    return `${weekday} ${day} ${month}, ${time}`;
+  }, [clock, d]);
 
   useEffect(() => {
     let live = true;
@@ -78,12 +91,16 @@ export function AdminDashboardPage() {
       <AdminPageHeader
         title="Dashboard"
         sub={`Savings year ${year}${
-          year === "2026" ? " · as of Fri 2 Oct, 9:40" : " · closed year"
+          year === currentYear ? ` · as of ${asOfLabel}` : " · closed year"
         }`}
         actions={
           <div className="w-full sm:w-56">
             <SelectField
-              options={["2026", "2025", "2024"]}
+              options={[
+                currentYear,
+                String(Number(currentYear) - 1),
+                String(Number(currentYear) - 2),
+              ]}
               value={year}
               onChange={(e) => setYear(e.target.value)}
             />
@@ -113,7 +130,7 @@ export function AdminDashboardPage() {
               label="Total members"
               value={d.members.toLocaleString()}
               note={
-                year === "2026"
+                year === currentYear
                   ? `+${d.newThisMonth} this month`
                   : "At year end"
               }
@@ -126,12 +143,12 @@ export function AdminDashboardPage() {
             <Kpi
               label={`Total savings · ${year}`}
               value={formatNaira(d.totalSavingsKobo)}
-              note="Visible to Super Admin, Admin"
+              note=""
             />
             <Kpi
-              label="Pending payments"
+              label="Pending/Abandoned payments"
               value={d.pendingPayments.toLocaleString()}
-              note={year === "2026" ? "Awaiting Paystack" : "None"}
+              // note={year === "2026" ? "Awaiting Paystack" : "None"}
               tone={d.pendingPayments ? "warn" : "good"}
             />
           </div>

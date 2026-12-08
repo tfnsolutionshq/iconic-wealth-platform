@@ -85,7 +85,13 @@ import type {
   AdminPaystackBalance,
   AdminRepository,
   AuthRepository,
+  BankTransferApiStatus,
+  BankTransferCounts,
+  BankTransferListPage,
+  BankTransferQuery,
+  BankTransferRecord,
   ChangeField,
+  CompanyBankAccount,
   ContributionIntent,
   CreatedAdminMember,
   ContributionRepository,
@@ -140,7 +146,7 @@ import type {
 import type { RegistrationDetails } from "@/domain/rules";
 import type { HttpClient } from "@/data/api/httpClient";
 import { ApiError, type ApiEnvelope } from "@/data/api/httpClient";
-import { ValidationError } from "@/domain/errors";
+import { UnauthorizedError, ValidationError } from "@/domain/errors";
 
 /**
  * Re-throws a transport-level `ApiError` as the domain's `ValidationError` when the
@@ -2364,10 +2370,18 @@ export class HttpAuthRepository implements AuthRepository {
       rethrowWithFieldErrors(error);
     }
     const data = envelope.data!;
+    const apiUser = data.user;
+    const rawStatus = (apiUser.status ?? "").toLowerCase();
+    if (rawStatus === "suspended" || rawStatus === "deactivated") {
+      this.onToken(null);
+      throw new UnauthorizedError(
+        "Your account has been suspended. Please contact support for assistance.",
+      );
+    }
+
     const token = data.token ?? data.access_token ?? "";
     this.onToken(token);
 
-    const apiUser = data.user;
     const mappedUser = mapApiLoginUser(apiUser);
     const session = buildLoginSession(mappedUser);
     // `user` stays in the API's snake_case shape for persistence; `session` is
@@ -2376,8 +2390,11 @@ export class HttpAuthRepository implements AuthRepository {
   }
 
   async logout() {
-    await this.http.post("/auth/logout");
-    this.onToken(null);
+    try {
+      await this.http.post("/auth/logout");
+    } finally {
+      this.onToken?.(null);
+    }
   }
   async requestPasswordReset(email: string): Promise<string | void> {
     const payload = await this.http.post<ApiEnvelope<null> | { message?: string }>(
@@ -2405,6 +2422,46 @@ export class HttpAuthRepository implements AuthRepository {
         password_confirmation: input.passwordConfirmation,
       },
     );
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
+  }
+  async changePassword(input: {
+    currentPassword: string;
+    password: string;
+    passwordConfirmation: string;
+  }): Promise<string | void> {
+    const payload = await this.http.put<
+      ApiEnvelope<unknown> | { message?: string }
+    >("/profile/password", {
+      current_password: input.currentPassword,
+      password: input.password,
+      password_confirmation: input.passwordConfirmation,
+    });
+    const msg =
+      payload && typeof payload === "object" && "message" in payload
+        ? payload.message
+        : undefined;
+    return typeof msg === "string" && msg.trim() ? msg.trim() : undefined;
+  }
+  async updateProfile(input: {
+    stateOfResidence: string;
+    residentialAddress: string;
+    nextOfKinName: string;
+    relationship?: string;
+    nextOfKinPhone: string;
+  }): Promise<string | void> {
+    const payload = await this.http.patch<
+      ApiEnvelope<unknown> | { message?: string }
+    >("/auth/profile", {
+      state_of_residence: input.stateOfResidence,
+      residential_address: input.residentialAddress,
+      next_of_kin_name: input.nextOfKinName,
+      ...(input.relationship ? { relationship: input.relationship } : {}),
+      next_of_kin_phone: input.nextOfKinPhone,
+    });
     const msg =
       payload && typeof payload === "object" && "message" in payload
         ? payload.message
@@ -2541,6 +2598,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
       );
       const data = asRecord(unwrapData<unknown>(payload));
       const user = asRecord(data.user ?? data.member ?? data.registration ?? data);
+      const apiNextOfKin = asRecord(user.next_of_kin ?? user.nextOfKin);
       const submittedAt =
         readString(
           user.submitted_at,
@@ -2550,6 +2608,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
           data.submitted_at,
           data.created_at,
         ) ?? new Date().toISOString();
+      this.onToken?.(null);
       return {
         id: readString(user.id, data.id) ?? `REG-${Date.now()}`,
         firstName:
@@ -2573,15 +2632,22 @@ export class HttpRegistrationRepository implements RegistrationRepository {
           formatReferrer(r.referredBy) ||
           undefined,
         nextOfKin: {
-          name: r.nextOfKin.name,
-          relationship: r.nextOfKin.relationship,
-          phone: r.nextOfKin.phone,
+          name: readString(apiNextOfKin.name) || r.nextOfKin.name,
+          relationship:
+            readString(apiNextOfKin.relationship) || r.nextOfKin.relationship,
+          phone: readString(apiNextOfKin.phone) || r.nextOfKin.phone,
         },
         submittedAt,
         status: "New",
         memberId: readString(user.member_id, user.memberId) || undefined,
       };
     } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        this.onToken?.(null);
+        throw new UnauthorizedError(
+          "Your email verification expired. Please verify your email again to finish registering.",
+        );
+      }
       rethrowWithFieldErrors(error);
     }
   }
@@ -3544,7 +3610,7 @@ export class HttpContributionRepository implements ContributionRepository {
           month: a.month,
           amountKobo: a.amountKobo,
         })),
-        amountKobo: totalPaidKobo || totalNetKobo,
+        amountKobo: totalNetKobo || totalPaidKobo,
         platformChargeKobo: totalChargeKobo,
         status: txStatus,
         failureReason,
@@ -3569,7 +3635,33 @@ export class HttpContributionRepository implements ContributionRepository {
         targetMet: data?.target_met || sm?.target_met || false,
       };
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "";
+      const apiStatus = err instanceof ApiError ? err.status : 0;
+      const rawMsg = err instanceof Error ? err.message.trim() : "";
+      const isMachineCode =
+        rawMsg.length > 0 && /^[a-z0-9_.-]+$/i.test(rawMsg) && rawMsg.includes("_");
+
+      let status: TransactionStatus = "Processing";
+      let failureReason =
+        "We couldn’t confirm your payment status right now. Please don’t pay again — check Activity in a moment.";
+
+      if (apiStatus === 404) {
+        status = "Failed";
+        failureReason =
+          "We couldn’t find a payment with this reference. No money was taken.";
+      } else if (
+        apiStatus >= 400 &&
+        apiStatus < 500 &&
+        apiStatus !== 401 &&
+        apiStatus !== 408 &&
+        apiStatus !== 429
+      ) {
+        status = "Failed";
+        failureReason =
+          rawMsg && !isMachineCode
+            ? rawMsg
+            : "This payment could not be verified. No money was added to your savings.";
+      }
+
       const tx: Transaction = {
         id: reference,
         reference,
@@ -3580,10 +3672,8 @@ export class HttpContributionRepository implements ContributionRepository {
         allocations: [],
         amountKobo: 0,
         platformChargeKobo: 0,
-        status: "Failed",
-        failureReason:
-          msg ||
-          "Declined by your bank: insufficient funds. No money was taken and nothing was added to your savings.",
+        status,
+        failureReason,
         late: false,
         createdAt: new Date().toISOString(),
         paymentMethod: "Online",
@@ -3605,6 +3695,269 @@ export class HttpContributionRepository implements ContributionRepository {
       { memberId, year, amountKobo },
     );
   }
+
+  async initiateBankTransfer(amountKobo: Kobo): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>("/savings/bank-transfers", {
+      amount: (amountKobo / 100).toFixed(2),
+    });
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async markBankTransferPaid(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/savings/bank-transfers/${encodeURIComponent(id)}/paid`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async cancelBankTransfer(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/savings/bank-transfers/${encodeURIComponent(id)}/cancel`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async listBankTransfers(
+    query: BankTransferQuery = {},
+  ): Promise<BankTransferListPage> {
+    const params = buildBankTransferParams(query);
+    const qs = params.toString();
+    const payload = await this.http.get<unknown>(
+      `/savings/bank-transfers${qs ? `?${qs}` : ""}`,
+    );
+    return mapBankTransferListPage(payload);
+  }
+}
+
+function normalizeBankTransferStatus(raw?: string | null): BankTransferApiStatus {
+  const s = (raw ?? "").toLowerCase().trim();
+  if (s === "awaiting_approval" || s === "awaiting_confirmation" || s === "marked_paid" || s === "submitted") {
+    return "awaiting_approval";
+  }
+  if (s === "paid" || s === "approved" || s === "confirmed" || s === "successful" || s === "completed") {
+    return "paid";
+  }
+  if (s === "rejected" || s === "declined" || s === "failed") {
+    return "rejected";
+  }
+  if (s === "cancelled" || s === "canceled" || s === "expired") {
+    return "cancelled";
+  }
+  return "pending";
+}
+
+function mapCompanyBankAccount(raw: unknown): CompanyBankAccount | null {
+  const r = asRecord(raw);
+  const nested = asRecord(
+    r.company_bank_account ?? r.bank_account ?? r.account ?? r,
+  );
+  const bankName =
+    readString(nested.bank_name, nested.bankName, r.bank_name, r.bankName) ?? "";
+  const accountNumber =
+    readString(
+      nested.account_number,
+      nested.accountNumber,
+      r.account_number,
+      r.accountNumber,
+    ) ?? "";
+  const accountName =
+    readString(
+      nested.account_name,
+      nested.accountName,
+      r.account_name,
+      r.accountName,
+    ) ?? "";
+  if (!bankName && !accountNumber && !accountName) return null;
+  return { bankName, accountNumber, accountName };
+}
+
+function mapBankTransferRecord(raw: unknown): BankTransferRecord {
+  const r = asRecord(raw);
+  const transfer = asRecord(r.bank_transfer ?? r.transfer ?? r);
+  const bankObj = asRecord(
+    transfer.company_bank_account ??
+      transfer.bank_account ??
+      transfer.destination_account ??
+      r.company_bank_account ??
+      r.bank_account,
+  );
+  const memberObj = asRecord(
+    transfer.member ?? transfer.user ?? r.member ?? r.user,
+  );
+  const smObj = asRecord(
+    transfer.savings_month ?? transfer.month ?? r.savings_month,
+  );
+  const reviewerObj = asRecord(
+    transfer.approved_by ??
+      transfer.reviewed_by ??
+      transfer.confirmed_by ??
+      transfer.rejected_by,
+  );
+
+  const memberFirst = readString(memberObj.first_name, memberObj.firstName) ?? "";
+  const memberLast = readString(memberObj.last_name, memberObj.lastName) ?? "";
+  const memberName =
+    readString(
+      transfer.member_name,
+      transfer.memberName,
+      memberObj.full_name,
+      memberObj.name,
+    ) ??
+    (`${memberFirst} ${memberLast}`.trim() ||
+      readString(memberObj.email) ||
+      "Member");
+
+  const memberId =
+    readString(
+      transfer.member_code,
+      memberObj.member_id,
+      memberObj.memberId,
+      transfer.member_id,
+      memberObj.id,
+    ) ?? "";
+
+  const monthName = readString(
+    smObj.month_name,
+    smObj.monthName,
+    transfer.month_name,
+    transfer.period_label,
+    transfer.target_label,
+  );
+  const smYear = readString(smObj.year, transfer.year);
+  const targetLabel =
+    monthName && smYear && !monthName.includes(smYear)
+      ? `${monthName} ${smYear}`
+      : monthName || readString(smObj.period, transfer.period) || "Current savings";
+
+  const amountVal =
+    transfer.amount ?? transfer.net_amount ?? transfer.total_amount ?? 0;
+
+  return {
+    id: readString(transfer.id, r.id) ?? "",
+    narrationCode:
+      readString(
+        transfer.narration_code,
+        transfer.narration,
+        transfer.reference_code,
+        transfer.transfer_code,
+        transfer.code,
+        transfer.reference,
+      ) ?? "",
+    reference: readString(transfer.reference, transfer.gateway_reference),
+    memberId,
+    memberName,
+    amountKobo: koboFromApi(amountVal as string | number),
+    targetLabel,
+    bankName:
+      readString(
+        bankObj.bank_name,
+        bankObj.bankName,
+        transfer.bank_name,
+        transfer.bankName,
+      ) ?? "",
+    accountNumber:
+      readString(
+        bankObj.account_number,
+        bankObj.accountNumber,
+        transfer.account_number,
+        transfer.accountNumber,
+      ) ?? "",
+    accountName:
+      readString(
+        bankObj.account_name,
+        bankObj.accountName,
+        transfer.account_name,
+        transfer.accountName,
+      ) ?? "",
+    status: normalizeBankTransferStatus(
+      readString(transfer.status, r.status),
+    ),
+    statusLabel: readString(transfer.status_label, transfer.statusLabel),
+    submittedAt:
+      readString(
+        transfer.paid_at,
+        transfer.marked_paid_at,
+        transfer.submitted_at,
+        transfer.created_at,
+      ) ?? new Date().toISOString(),
+    paidAt: readString(transfer.paid_at, transfer.marked_paid_at) ?? null,
+    expiresAt: readString(transfer.expires_at, transfer.expiresAt) ?? null,
+    confirmedAt:
+      readString(
+        transfer.approved_at,
+        transfer.confirmed_at,
+        transfer.rejected_at,
+      ) ?? null,
+    confirmedBy:
+      readString(
+        transfer.approved_by_name,
+        transfer.reviewed_by_name,
+        reviewerObj.full_name,
+        reviewerObj.name,
+        typeof transfer.approved_by === "string" ? transfer.approved_by : undefined,
+        typeof transfer.confirmed_by === "string" ? transfer.confirmed_by : undefined,
+      ) ?? null,
+    rejectionReason:
+      readString(
+        transfer.rejection_reason,
+        transfer.reason,
+        transfer.reject_reason,
+      ) ?? null,
+  };
+}
+
+function buildBankTransferParams(query: BankTransferQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.status && query.status !== "all") {
+    params.set("status", query.status);
+  }
+  if (query.from) params.set("from", query.from);
+  if (query.to) params.set("to", query.to);
+  if (query.search?.trim()) params.set("search", query.search.trim());
+  if (query.per_page) params.set("per_page", String(query.per_page));
+  if (query.page && query.page > 1) params.set("page", String(query.page));
+  return params;
+}
+
+function mapBankTransferListPage(payload: unknown): BankTransferListPage {
+  const root = asRecord(payload);
+  const unwrapped = unwrapData<unknown>(payload);
+  const dataObj = asRecord(unwrapped);
+  const rawList = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(dataObj.items)
+      ? dataObj.items
+      : Array.isArray(dataObj.data)
+        ? dataObj.data
+        : Array.isArray(dataObj.transfers)
+          ? dataObj.transfers
+          : [];
+  const data = rawList.map(mapBankTransferRecord);
+  const metaRaw = asRecord(root.meta ?? dataObj.meta);
+  const countsRaw = asRecord(metaRaw.counts);
+  const hasCounts = Object.keys(countsRaw).length > 0;
+  const counts: Partial<BankTransferCounts> | undefined = hasCounts
+    ? {
+        all: Number(countsRaw.all ?? countsRaw.total ?? data.length),
+        pending: Number(countsRaw.pending ?? 0),
+        awaiting_approval: Number(
+          countsRaw.awaiting_approval ?? countsRaw.awaiting_confirmation ?? 0,
+        ),
+        paid: Number(countsRaw.paid ?? countsRaw.approved ?? 0),
+        rejected: Number(countsRaw.rejected ?? countsRaw.declined ?? 0),
+        cancelled: Number(countsRaw.cancelled ?? countsRaw.canceled ?? 0),
+      }
+    : undefined;
+  return {
+    data,
+    meta: {
+      current_page: Number(metaRaw.current_page ?? 1),
+      per_page: Number(metaRaw.per_page ?? (data.length || 20)),
+      last_page: Number(metaRaw.last_page ?? 1),
+      total: Number(metaRaw.total ?? data.length),
+      counts,
+    },
+  };
 }
 
 function readMonthIndex(...values: unknown[]): MonthIndex | undefined {
@@ -5250,6 +5603,57 @@ export class HttpAdminRepository implements AdminRepository {
       `/admin/wallet-withdrawals/${encodeURIComponent(id)}/verify`,
     );
     return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async getCompanyBankAccount(): Promise<CompanyBankAccount | null> {
+    const payload = await this.http.get<unknown>(
+      "/admin/settings/company-bank-account",
+    );
+    return mapCompanyBankAccount(unwrapData<unknown>(payload) ?? payload);
+  }
+  async saveCompanyBankAccount(
+    input: CompanyBankAccount,
+  ): Promise<CompanyBankAccount> {
+    const payload = await this.http.put<unknown>(
+      "/admin/settings/company-bank-account",
+      {
+        bank_name: input.bankName.trim(),
+        account_number: input.accountNumber.trim(),
+        account_name: input.accountName.trim(),
+      },
+    );
+    return (
+      mapCompanyBankAccount(unwrapData<unknown>(payload) ?? payload) ?? {
+        bankName: input.bankName.trim(),
+        accountNumber: input.accountNumber.trim(),
+        accountName: input.accountName.trim(),
+      }
+    );
+  }
+  async listBankTransfers(
+    query: BankTransferQuery = {},
+  ): Promise<BankTransferListPage> {
+    const params = buildBankTransferParams(query);
+    const qs = params.toString();
+    const payload = await this.http.get<unknown>(
+      `/admin/bank-transfers${qs ? `?${qs}` : ""}`,
+    );
+    return mapBankTransferListPage(payload);
+  }
+  async approveBankTransfer(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/admin/bank-transfers/${encodeURIComponent(id)}/approve`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+  async rejectBankTransfer(
+    id: string,
+    reason: string,
+  ): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/admin/bank-transfers/${encodeURIComponent(id)}/reject`,
+      { reason: reason.trim() },
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
   }
 }
 

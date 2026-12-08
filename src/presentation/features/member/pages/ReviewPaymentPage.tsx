@@ -17,6 +17,8 @@ import type {
   ContributionPaymentMethod,
   WalletSnapshot,
 } from "@/domain/entities";
+import type { BankTransferRecord } from "@/domain/repositories";
+import { demoBankTransferService } from "@/data/demo/bankTransfers";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useContributionDraft } from "../../../contexts/ContributionDraftContext";
 import { useServices } from "../../../contexts/ServicesContext";
@@ -57,7 +59,7 @@ export function ReviewPaymentPage() {
   const navigate = useNavigate();
   const draft = useContributionDraft();
   const member = session?.kind === "member" ? session.member : null;
-  const { data } = useSavingsDashboard(member);
+  const { data, error: loadError, reload } = useSavingsDashboard(member);
   const [busy, setBusy] = useState(false);
   const [method, setMethod] = useState<ContributionPaymentMethod>("Online");
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
@@ -66,6 +68,15 @@ export function ReviewPaymentPage() {
   );
   const [remaining, setRemaining] = useState(BANK_TRANSFER_WINDOW_MS);
   const [copied, setCopied] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [bankTransfer, setBankTransfer] = useState<BankTransferRecord | null>(
+    null,
+  );
+  const [bankLoading, setBankLoading] = useState(false);
+  const [bankError, setBankError] = useState<string | null>(null);
+  const [cancellingBank, setCancellingBank] = useState(false);
+  const [submittedTransfer, setSubmittedTransfer] =
+    useState<BankTransferRecord | null>(null);
 
   useEffect(() => {
     if (!member) return;
@@ -91,7 +102,106 @@ export function ReviewPaymentPage() {
     return () => window.clearInterval(id);
   }, [method, bankDeadline]);
 
+  const loadBankInstruction = async (amountKobo: number, targetLabel: string) => {
+    setBankLoading(true);
+    setBankError(null);
+    try {
+      let record: BankTransferRecord;
+      if (repos.contribution.initiateBankTransfer) {
+        record = await repos.contribution.initiateBankTransfer(amountKobo);
+        if (!record.targetLabel || record.targetLabel === "Current savings") {
+          record = { ...record, targetLabel };
+        }
+      } else {
+        const inst = await demoBankTransferService.createInstruction({
+          amountKobo,
+          targetLabel,
+        });
+        record = {
+          id: `demo-${Date.now()}`,
+          narrationCode: inst.narrationCode,
+          memberId: member?.id ?? "",
+          memberName: member ? `${member.firstName} ${member.lastName}`.trim() : "",
+          amountKobo: inst.amountKobo,
+          targetLabel: inst.targetLabel,
+          bankName: inst.bankName,
+          accountNumber: inst.accountNumber,
+          accountName: inst.accountName,
+          status: "pending",
+          submittedAt: new Date().toISOString(),
+          expiresAt: inst.expiresAt,
+        };
+      }
+      setBankTransfer(record);
+      const expMs = record.expiresAt
+        ? new Date(record.expiresAt).getTime()
+        : Date.now() + BANK_TRANSFER_WINDOW_MS;
+      const validExp = Number.isFinite(expMs) && expMs > Date.now()
+        ? expMs
+        : Date.now() + BANK_TRANSFER_WINDOW_MS;
+      setBankDeadline(validExp);
+      setRemaining(Math.max(0, validExp - Date.now()));
+    } catch (e) {
+      const msg =
+        (e as Error).message || "Could not generate bank transfer details.";
+      setBankError(msg);
+      toast(msg);
+    } finally {
+      setBankLoading(false);
+    }
+  };
+
+  if (submittedTransfer) {
+    return (
+      <div className="mx-auto flex max-w-140 flex-col gap-4">
+        <Card className="flex flex-col items-center gap-3 p-6 text-center">
+          <span className="flex size-14 items-center justify-center rounded-full bg-pending-tint text-pending">
+            <Timer size={28} />
+          </span>
+          <h1 className="text-xl font-extrabold text-ink">
+            Transfer submitted for confirmation
+          </h1>
+          <p className="text-sm font-semibold text-mute">
+            We’ve recorded your bank transfer of{" "}
+            <b className="text-ink">{formatNaira(submittedTransfer.amountKobo)}</b>{" "}
+            for <b className="text-ink">{submittedTransfer.targetLabel}</b>. Once
+            an admin confirms receipt in our bank account, your savings will
+            update automatically.
+          </p>
+          <div className="mt-1 flex w-full flex-col gap-1.5 rounded-2xl border border-brand/25 bg-brand-tint/40 p-4 text-left">
+            <span className="text-xs font-bold uppercase tracking-wider text-mute">
+              Your narration reference code
+            </span>
+            <span className="font-narration-code text-xl font-extrabold text-brand-dark select-all">
+              {submittedTransfer.narrationCode}
+            </span>
+            <span className="text-xs font-semibold text-mute">
+              Keep this code handy in case support needs to trace your transfer.
+            </span>
+          </div>
+          <div className="mt-2 flex w-full flex-col gap-2 sm:flex-row">
+            <ButtonLink to={paths.member.home} full>
+              Back to Home
+            </ButtonLink>
+            <ButtonLink to={paths.member.activity} variant="outline" full>
+              View Activity
+            </ButtonLink>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   if (!draft.amount) return <Navigate to={paths.member.contribute} replace />;
+  if (loadError && !data) {
+    return (
+      <Card className="mx-auto flex max-w-xl flex-col items-start gap-3">
+        <b>We couldn’t load your payment details</b>
+        <p className="text-sm font-semibold text-mute">{loadError}</p>
+        <Button onClick={() => void reload()}>Try again</Button>
+      </Card>
+    );
+  }
   if (!member || !data) return <LoadingScreen />;
 
   const { dashboard, now, viewState } = data;
@@ -109,7 +219,10 @@ export function ReviewPaymentPage() {
     dashboard.nextPeriod?.monthName ??
     MONTHS[Math.min(now.getMonth(), 10)];
   const activeYear =
-    effectiveOpenMonth?.year ?? dashboard.nextPeriod?.year ?? summary.year;
+    effectiveOpenMonth?.year ??
+    dashboard.nextPeriod?.year ??
+    summary.year ??
+    now.getFullYear();
 
   const goesTo = `${activeMonthName} ${activeYear}${isCatchUpMode ? " (catch-up)" : ""}`;
   const b = chargeBreakdown(
@@ -117,13 +230,24 @@ export function ReviewPaymentPage() {
     settings.platformChargePerPayment ?? DEFAULT_SETTINGS.platformCharge,
     method,
   );
-  const bank = bankTransferFor(DEFAULT_SETTINGS);
+  const fallbackBank = bankTransferFor(DEFAULT_SETTINGS);
+  const bank = {
+    bankName: bankTransfer?.bankName || fallbackBank.bankName,
+    accountNumber: bankTransfer?.accountNumber || fallbackBank.accountNumber,
+    accountName: bankTransfer?.accountName || fallbackBank.accountName,
+    narrationCode: bankTransfer?.narrationCode || "",
+  };
   const walletBalance = wallet?.availableKobo ?? 0;
   const walletShortfall = Math.max(0, b.total - walletBalance);
   const walletUnavailable =
     method === "Wallet" && (!wallet || walletShortfall > 0);
-  const bankExpired = method === "Bank Account" && remaining <= 0;
-  const canPay = !busy && !walletUnavailable;
+  const bankExpired =
+    method === "Bank Account" && Boolean(bankTransfer) && remaining <= 0;
+  const canPay =
+    !busy &&
+    !cancellingBank &&
+    !walletUnavailable &&
+    (method !== "Bank Account" || Boolean(bankTransfer && !bankLoading));
   const minutes = Math.floor(remaining / 60_000);
   const seconds = Math.floor((remaining % 60_000) / 1_000);
   const countdown = `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
@@ -131,6 +255,13 @@ export function ReviewPaymentPage() {
     0,
     Math.min(100, (remaining / BANK_TRANSFER_WINDOW_MS) * 100),
   );
+
+  const selectBankMethod = () => {
+    setMethod("Bank Account");
+    if (!bankTransfer) {
+      void loadBankInstruction(b.amount, goesTo);
+    }
+  };
 
   const copyAccount = async () => {
     try {
@@ -142,14 +273,100 @@ export function ReviewPaymentPage() {
       toast("Copy the account number manually.");
     }
   };
+
+  const copyNarrationCode = async () => {
+    if (!bankTransfer?.narrationCode) return;
+    try {
+      await navigator.clipboard.writeText(bankTransfer.narrationCode);
+      setCopiedCode(true);
+      toast("Narration reference code copied.");
+      window.setTimeout(() => setCopiedCode(false), 1_800);
+    } catch {
+      toast("Copy the narration code manually.");
+    }
+  };
+
+  const cancelBankTransfer = async () => {
+    if (!bankTransfer || cancellingBank || busy) return;
+    setCancellingBank(true);
+    try {
+      if (repos.contribution.cancelBankTransfer) {
+        await repos.contribution.cancelBankTransfer(bankTransfer.id);
+      }
+      setBankTransfer(null);
+      setBankError(null);
+      setMethod("Online");
+      toast("Bank transfer cancelled.");
+    } catch (e) {
+      toast((e as Error).message || "Could not cancel this bank transfer.");
+    } finally {
+      setCancellingBank(false);
+    }
+  };
+
   const pay = async () => {
+    if (method === "Bank Account") {
+      if (bankExpired || !bankTransfer) {
+        void loadBankInstruction(b.amount, goesTo);
+        return;
+      }
+      if (busy) return;
+      setBusy(true);
+      try {
+        let confirmed: BankTransferRecord;
+        if (repos.contribution.markBankTransferPaid) {
+          confirmed = await repos.contribution.markBankTransferPaid(
+            bankTransfer.id,
+          );
+          confirmed = {
+            ...bankTransfer,
+            ...confirmed,
+            narrationCode: confirmed.narrationCode || bankTransfer.narrationCode,
+            amountKobo: confirmed.amountKobo || bankTransfer.amountKobo,
+            targetLabel:
+              confirmed.targetLabel && confirmed.targetLabel !== "Current savings"
+                ? confirmed.targetLabel
+                : bankTransfer.targetLabel || goesTo,
+          };
+        } else {
+          const demoRec = await demoBankTransferService.submitMemberTransfer({
+            memberId: member.id,
+            memberName:
+              `${member.firstName} ${member.lastName}`.trim() || member.email,
+            instruction: {
+              bankName: bank.bankName,
+              accountNumber: bank.accountNumber,
+              accountName: bank.accountName,
+              narrationCode: bank.narrationCode,
+              amountKobo: bankTransfer.amountKobo,
+              targetLabel: bankTransfer.targetLabel || goesTo,
+              expiresAt: bankTransfer.expiresAt ?? new Date().toISOString(),
+            },
+          });
+          confirmed = {
+            ...bankTransfer,
+            id: demoRec.id,
+            status: "awaiting_approval",
+          };
+        }
+        draft.setAmount(0);
+        setSubmittedTransfer(confirmed);
+        toast("Transfer submitted. An admin will confirm it shortly.");
+      } catch (e) {
+        toast((e as Error).message || "Could not submit your transfer.");
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     if (!canPay) return;
     setBusy(true);
     try {
       const intent = await repos.contribution.initiate(
         member.id,
         activeYear,
-        draft.amount,
+        draft.amount ?? b.amount,
         method,
       );
 
@@ -221,21 +438,20 @@ export function ReviewPaymentPage() {
           <button
             type="button"
             role="radio"
-            disabled
-            aria-disabled="true"
-            aria-checked={false}
-            className="flex cursor-not-allowed flex-col gap-2 rounded-card border border-line bg-soft/40 p-3.5 text-left opacity-60"
+            aria-checked={method === "Bank Account"}
+            onClick={selectBankMethod}
+            className={methodTile(method === "Bank Account")}
           >
             <div className="flex items-center justify-between">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-input bg-soft text-mute">
+              <span className={methodIcon(method === "Bank Account")}>
                 <Landmark size={20} />
               </span>
-              <Pill tone="mute">Coming soon</Pill>
+              <Pill tone="ok">Active</Pill>
             </div>
             <span className="flex min-w-0 flex-col gap-0.5">
-              <b className="text-sm text-mute">Bank Account</b>
+              <b className="text-sm">Bank Account</b>
               <span className="text-[12px] leading-snug font-semibold text-mute">
-                Direct transfer coming soon.
+                Direct transfer with narration code.
               </span>
             </span>
           </button>
@@ -284,59 +500,123 @@ export function ReviewPaymentPage() {
       </div>
 
       {method === "Bank Account" && (
-        <Card className="flex flex-col gap-3 border-brand/35 bg-brand-tint/40">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-sm font-extrabold">
-              Transfer to this account
-            </span>
-            <Pill
-              tone={bankExpired ? "fail" : "pending"}
-              icon={<Timer size={12} />}
-            >
-              {bankExpired ? "Window closed" : countdown}
-            </Pill>
-          </div>
-          <KeyValue label="Bank" value={bank.bankName} />
-          <div className="flex items-center justify-between gap-3 text-[15px]">
-            <span className="shrink-0 font-semibold text-mute">
-              Account number
-            </span>
-            <span className="flex min-w-0 items-center gap-2">
-              <b className="font-mono tracking-wide break-all">
-                {bank.accountNumber}
+        <div className="flex flex-col gap-3">
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-2xl border-2 border-fail/45 bg-fail-tint p-4 text-fail"
+          >
+            <TriangleAlert size={22} className="mt-0.5 shrink-0" />
+            <div className="flex flex-col gap-1">
+              <b className="text-sm font-extrabold">
+                IMPORTANT: You must use the code below as your transfer narration
               </b>
-              <button
-                type="button"
-                onClick={copyAccount}
-                aria-label="Copy account number"
-                className="flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-white text-brand-dark transition hover:border-brand"
-              >
-                {copied ? <Check size={15} /> : <Copy size={15} />}
-              </button>
-            </span>
-          </div>
-          <KeyValue label="Account name" value={bank.accountName} />
-          <KeyValue
-            label="Amount to transfer"
-            value={<b className="text-brand-dark">{formatNaira(b.total)}</b>}
-          />
-          <div className="flex flex-col gap-1.5">
-            <div className="h-1.5 overflow-hidden rounded-full bg-white">
-              <div
-                className={cn(
-                  "h-full rounded-full",
-                  bankExpired ? "bg-fail" : "bg-brand",
-                )}
-                style={{ width: `${windowPct}%` }}
-              />
+              <p className="text-[13px] leading-relaxed font-semibold text-fail/90">
+                Paste the exact reference code into the Narration / Reference
+                field in your bank app before sending. Transfers sent without
+                this exact code may be delayed, lost, or not matched to your
+                savings.
+              </p>
             </div>
-            <span className="text-[12px] font-semibold text-mute">
-              {bankExpired
-                ? `This ${BANK_WINDOW_MINUTES}-minute window has closed. Start a new one to pay.`
-                : `Transfer within ${countdown}. Tap “I have paid” once the transfer is done.`}
-            </span>
           </div>
-        </Card>
+
+          {bankError ? (
+            <Banner tone="fail" icon={<TriangleAlert size={20} />}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>{bankError}</span>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={bankLoading}
+                  onClick={() => void loadBankInstruction(b.amount, goesTo)}
+                >
+                  Try again
+                </Button>
+              </div>
+            </Banner>
+          ) : (
+            <Card className="flex flex-col gap-3 border-brand/35 bg-brand-tint/40">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-extrabold">
+                  Transfer to this account
+                </span>
+                <Pill
+                  tone={bankExpired ? "fail" : "pending"}
+                  icon={<Timer size={12} />}
+                >
+                  {bankExpired ? "Window closed" : countdown}
+                </Pill>
+              </div>
+
+              <div className="flex flex-col gap-2 rounded-2xl border-2 border-brand/35 bg-white p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-brand-dark">
+                    Narration reference code (required)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={copyNarrationCode}
+                    disabled={!bankTransfer?.narrationCode}
+                    aria-label="Copy narration reference code"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand-tint px-3 py-1 text-xs font-extrabold text-brand-dark transition hover:border-brand disabled:opacity-50"
+                  >
+                    {copiedCode ? <Check size={14} /> : <Copy size={14} />}
+                    {copiedCode ? "Copied" : "Copy code"}
+                  </button>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-narration-code text-xl font-extrabold text-ink select-all sm:text-2xl">
+                    {bankLoading
+                      ? "Generating code…"
+                      : (bankTransfer?.narrationCode || "—")}
+                  </span>
+                </div>
+              </div>
+
+              <KeyValue label="Bank" value={bank.bankName} />
+              <div className="flex items-center justify-between gap-3 text-[15px]">
+                <span className="shrink-0 font-semibold text-mute">
+                  Account number
+                </span>
+                <span className="flex min-w-0 items-center gap-2">
+                  <b className="font-narration-code tracking-wider break-all">
+                    {bank.accountNumber}
+                  </b>
+                  <button
+                    type="button"
+                    onClick={copyAccount}
+                    aria-label="Copy account number"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-full border border-line bg-white text-brand-dark transition hover:border-brand"
+                  >
+                    {copied ? <Check size={15} /> : <Copy size={15} />}
+                  </button>
+                </span>
+              </div>
+              <KeyValue label="Account name" value={bank.accountName} />
+              <KeyValue
+                label="Amount to transfer"
+                value={
+                  <b className="text-brand-dark">{formatNaira(b.total)}</b>
+                }
+              />
+              <div className="flex flex-col gap-1.5">
+                <div className="h-1.5 overflow-hidden rounded-full bg-white">
+                  <div
+                    className={cn(
+                      "h-full rounded-full",
+                      bankExpired ? "bg-fail" : "bg-brand",
+                    )}
+                    style={{ width: `${windowPct}%` }}
+                  />
+                </div>
+                <span className="text-[12px] font-semibold text-mute">
+                  {bankExpired
+                    ? `This ${BANK_WINDOW_MINUTES}-minute window has closed. Tap below to generate a fresh code.`
+                    : `Transfer within ${countdown}. Tap “I have sent the money” once your transfer is complete.`}
+                </span>
+              </div>
+            </Card>
+          )}
+        </div>
       )}
 
       <Card>
@@ -408,13 +688,29 @@ export function ReviewPaymentPage() {
             <Lock size={18} />
           )
         }
-        disabled={!canPay || busy}
+        disabled={(!canPay && !(method === "Bank Account" && bankExpired)) || busy}
         onClick={pay}
       >
-        {busy
-          ? "Opening Paystack…"
-          : `Pay ${formatNaira(b.total)} with Paystack`}
+        {method === "Bank Account"
+          ? busy
+            ? "Submitting transfer…"
+            : bankExpired
+              ? "Generate new transfer code"
+              : "I have sent the money"
+          : busy
+            ? "Opening Paystack…"
+            : `Pay ${formatNaira(b.total)} with Paystack`}
       </Button>
+      {method === "Bank Account" && bankTransfer && !bankExpired && (
+        <Button
+          variant="outline"
+          full
+          disabled={cancellingBank || busy}
+          onClick={() => void cancelBankTransfer()}
+        >
+          {cancellingBank ? "Cancelling transfer…" : "Cancel this transfer"}
+        </Button>
+      )}
       <ButtonLink to={paths.member.contribute} variant="outline" full>
         Change amount
       </ButtonLink>

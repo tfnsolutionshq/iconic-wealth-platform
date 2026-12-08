@@ -1,5 +1,14 @@
 import { Fragment, useEffect, useState } from "react";
-import { Ban, LoaderCircle, Search, Shield, User, Users } from "lucide-react";
+import {
+  Ban,
+  Check,
+  Landmark,
+  LoaderCircle,
+  Search,
+  Shield,
+  User,
+  Users,
+} from "lucide-react";
 import type {
   AdminListItem,
   AdminRoleDefinition,
@@ -9,6 +18,7 @@ import type {
 } from "@/domain/entities";
 import { MONTHS, formatNaira, naira } from "@/domain/rules";
 import type {
+  CompanyBankAccount,
   NumericSavingsRule,
   SavingsRuleChangeInput,
   SavingsRuleCode,
@@ -34,7 +44,13 @@ import {
 } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 
-type Tab = "roles" | "platform" | "admins" | "notifications" | "ruleRequests";
+type Tab =
+  | "roles"
+  | "platform"
+  | "bank"
+  | "admins"
+  | "notifications"
+  | "ruleRequests";
 
 /** Groups permission codes by their namespace, in the order used by the API. */
 const PERMISSION_NAMESPACES = [
@@ -237,6 +253,7 @@ export function SettingsPage() {
           options={[
             { value: "roles", label: "Roles and permissions" },
             { value: "platform", label: "Platform settings" },
+            { value: "bank", label: "Company bank account" },
             { value: "admins", label: "Admin users" },
             { value: "notifications", label: "Notifications" },
             ...(sup
@@ -383,6 +400,7 @@ export function SettingsPage() {
         {tab === "platform" && (
           <PlatformTab sup={sup} busy={busy} setBusy={setBusy} toast={toast} />
         )}
+        {tab === "bank" && <CompanyBankAccountTab toast={toast} />}
         {tab === "admins" && <AdminsTab sup={sup} self={actor} toast={toast} />}
         {tab === "notifications" && (
           <NotificationsTab sup={sup} toast={toast} />
@@ -392,6 +410,203 @@ export function SettingsPage() {
         )}
       </div>
     </>
+  );
+}
+
+function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
+  const { repos } = useServices();
+  const [saved, setSaved] = useState<CompanyBankAccount | null>(null);
+  const [bankName, setBankName] = useState("");
+  const [accountNumber, setAccountNumber] = useState("");
+  const [accountName, setAccountName] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let live = true;
+    setLoading(true);
+    setError(null);
+    const load = repos.admin.getCompanyBankAccount
+      ? repos.admin.getCompanyBankAccount()
+      : Promise.resolve(null);
+    load
+      .then((acc) => {
+        if (!live) return;
+        setSaved(acc);
+        setBankName(acc?.bankName ?? "");
+        setAccountNumber(acc?.accountNumber ?? "");
+        setAccountName(acc?.accountName ?? "");
+      })
+      .catch((e: unknown) => {
+        if (!live) return;
+        setError(
+          e instanceof Error && e.message
+            ? e.message
+            : "Could not load company bank account details.",
+        );
+      })
+      .finally(() => {
+        if (live) setLoading(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [repos, attempt]);
+
+  const acctDigits = accountNumber.replace(/\D/g, "");
+  const isValid =
+    bankName.trim().length >= 2 &&
+    acctDigits.length === 10 &&
+    accountName.trim().length >= 2;
+  const isDirty =
+    bankName.trim() !== (saved?.bankName ?? "") ||
+    acctDigits !== (saved?.accountNumber ?? "") ||
+    accountName.trim() !== (saved?.accountName ?? "");
+
+  const save = async () => {
+    if (!isValid || saving) return;
+    if (!repos.admin.saveCompanyBankAccount) {
+      toast("Please refresh the page to load the updated bank account service.");
+      return;
+    }
+    setSaving(true);
+    try {
+      const updated = await repos.admin.saveCompanyBankAccount({
+        bankName: bankName.trim(),
+        accountNumber: acctDigits,
+        accountName: accountName.trim(),
+      });
+      setSaved(updated);
+      setBankName(updated.bankName);
+      setAccountNumber(updated.accountNumber);
+      setAccountName(updated.accountName);
+      toast("Company bank account saved.");
+    } catch (e: unknown) {
+      toast(
+        e instanceof Error && e.message
+          ? e.message
+          : "Could not save company bank account.",
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return <LoadingScreen label="Loading company bank account…" />;
+  }
+
+  if (error) {
+    return (
+      <Card className="flex max-w-xl flex-col items-start gap-3 p-6">
+        <b className="text-base text-ink">
+          We couldn’t load the company bank account
+        </b>
+        <p className="text-sm font-semibold text-mute">{error}</p>
+        <Button size="md" onClick={() => setAttempt((a) => a + 1)}>
+          Try again
+        </Button>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1.2fr_0.9fr]">
+      <Card className="flex flex-col gap-4">
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-tint text-brand">
+            <Landmark size={20} />
+          </span>
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-base font-extrabold text-ink">
+              Bank transfer destination account
+            </h2>
+            <p className="text-sm font-semibold text-mute">
+              Members who choose Bank Account contributions will see these exact
+              details alongside their unique narration reference code.
+            </p>
+          </div>
+        </div>
+
+        <TextField
+          label="Bank name"
+          placeholder="e.g. Access Bank"
+          value={bankName}
+          onChange={(e) => setBankName(e.target.value)}
+        />
+        <TextField
+          label="Account number"
+          placeholder="10-digit NUBAN account number"
+          inputMode="numeric"
+          maxLength={10}
+          value={accountNumber}
+          onChange={(e) =>
+            setAccountNumber(e.target.value.replace(/\D/g, "").slice(0, 10))
+          }
+          error={
+            accountNumber.length > 0 && acctDigits.length !== 10
+              ? "Account number must be exactly 10 digits."
+              : undefined
+          }
+        />
+        <TextField
+          label="Account name"
+          placeholder="e.g. Iconic Wealth Hub"
+          value={accountName}
+          onChange={(e) => setAccountName(e.target.value)}
+        />
+
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <Button
+            size="md"
+            disabled={!isValid || !isDirty || saving}
+            onClick={() => void save()}
+          >
+            {saving ? "Saving…" : "Save bank account"}
+          </Button>
+        </div>
+      </Card>
+
+      <Card tone="soft" className="flex flex-col gap-3 self-start">
+        <div className="flex items-center justify-between gap-2">
+          <b className="text-sm font-extrabold text-ink">
+            Currently shown to members
+          </b>
+          {saved ? (
+            <Pill tone="ok" icon={<Check size={12} />}>
+              Active
+            </Pill>
+          ) : (
+            <Pill tone="pending">Not configured</Pill>
+          )}
+        </div>
+        {saved ? (
+          <div className="flex flex-col gap-2 rounded-2xl border border-line bg-white p-4 text-sm">
+            <div className="flex justify-between gap-3">
+              <span className="font-semibold text-mute">Bank</span>
+              <b className="text-right text-ink">{saved.bankName}</b>
+            </div>
+            <div className="flex justify-between gap-3 border-t border-line pt-2">
+              <span className="font-semibold text-mute">Account number</span>
+              <b className="font-narration-code text-right text-ink">
+                {saved.accountNumber}
+              </b>
+            </div>
+            <div className="flex justify-between gap-3 border-t border-line pt-2">
+              <span className="font-semibold text-mute">Account name</span>
+              <b className="text-right text-ink">{saved.accountName}</b>
+            </div>
+          </div>
+        ) : (
+          <Banner tone="warn">
+            No company bank account is configured yet. Add one on the left so
+            members can pay via Bank Account transfer.
+          </Banner>
+        )}
+      </Card>
+    </div>
   );
 }
 

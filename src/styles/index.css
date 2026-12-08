@@ -4,6 +4,7 @@
 @theme {
   --font-display: "Fraunces", Georgia, serif;
   --font-sans: "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --color-night: #21104a;
   --color-ink: #16131d;
@@ -51,6 +52,14 @@
 /* how-it-works year strip: payout month pulse (prototype paypulse) */
 @keyframes paypulse { from { box-shadow: 0 0 0 0 rgb(242 169 59 / 0.55); } to { box-shadow: 0 0 0 10px rgb(242 169 59 / 0); } }
 .paypulse { animation: paypulse 1s ease-in-out infinite alternate; }
+
+/* Unambiguous monospace styling for bank transfer narration codes (distinct 0/O and 1/I/l) */
+.font-narration-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: slashed-zero tabular-nums;
+  font-feature-settings: "zero" 1;
+  letter-spacing: 0.12em;
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

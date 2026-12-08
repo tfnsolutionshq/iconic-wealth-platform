@@ -75,6 +75,20 @@ export interface AuthRepository {
   requestPasswordReset(email: string): Promise<string | void>;
   /** Completes password reset via POST /auth/reset-password. */
   resetPassword?(input: ResetPasswordInput): Promise<string | void>;
+  /** Changes the signed-in user's password via PUT /auth/profile/password. */
+  changePassword?(input: {
+    currentPassword: string;
+    password: string;
+    passwordConfirmation: string;
+  }): Promise<string | void>;
+  /** Updates editable profile fields (state, address, next of kin) via PATCH /auth/profile. */
+  updateProfile?(input: {
+    stateOfResidence: string;
+    residentialAddress: string;
+    nextOfKinName: string;
+    relationship?: string;
+    nextOfKinPhone: string;
+  }): Promise<string | void>;
 }
 
 export interface NewRegistration extends RegistrationDetails {
@@ -310,6 +324,63 @@ export interface VerifiedContribution {
   };
   targetMet?: boolean;
 }
+export type BankTransferApiStatus =
+  | "pending"
+  | "awaiting_approval"
+  | "paid"
+  | "rejected"
+  | "cancelled";
+
+export interface CompanyBankAccount {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+export interface BankTransferRecord {
+  id: string;
+  narrationCode: string;
+  reference?: string;
+  memberId: string;
+  memberName: string;
+  amountKobo: Kobo;
+  targetLabel: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  status: BankTransferApiStatus;
+  statusLabel?: string;
+  submittedAt: string;
+  paidAt?: string | null;
+  expiresAt?: string | null;
+  confirmedAt?: string | null;
+  confirmedBy?: string | null;
+  rejectionReason?: string | null;
+}
+
+export interface BankTransferQuery {
+  status?: BankTransferApiStatus | "all";
+  from?: string;
+  to?: string;
+  search?: string;
+  per_page?: number;
+  page?: number;
+}
+
+export interface BankTransferCounts {
+  all: number;
+  pending: number;
+  awaiting_approval: number;
+  paid: number;
+  rejected: number;
+  cancelled: number;
+}
+
+export interface BankTransferListPage {
+  data: BankTransferRecord[];
+  meta: PageMeta & { counts?: Partial<BankTransferCounts> };
+}
+
 export interface ContributionRepository {
   /** Server re-plans the allocation (oldest open month) and creates our unique reference BEFORE the gateway opens. */
   initiate(
@@ -335,6 +406,14 @@ export interface ContributionRepository {
     year: number,
     amountKobo: Kobo,
   ): Promise<VerifiedContribution>;
+  /** `POST /savings/bank-transfers` — creates a bank transfer with company account details and unique narration code. */
+  initiateBankTransfer?(amountKobo: Kobo): Promise<BankTransferRecord>;
+  /** `POST /savings/bank-transfers/{id}/paid` — member confirms they have sent the bank transfer. */
+  markBankTransferPaid?(id: string): Promise<BankTransferRecord>;
+  /** `POST /savings/bank-transfers/{id}/cancel` — member cancels an unpaid bank transfer. */
+  cancelBankTransfer?(id: string): Promise<BankTransferRecord>;
+  /** `GET /savings/bank-transfers` — lists the member's own bank transfers. */
+  listBankTransfers?(query?: BankTransferQuery): Promise<BankTransferListPage>;
 }
 
 export type GatewayOutcome = "success" | "failed" | "closed";
@@ -1101,6 +1180,18 @@ export interface AdminRepository {
   saveNotifications(s: NotificationSettings): Promise<NotificationSettings>;
   /** `PATCH /admin/notification-settings/reminder-days` with `{ reminder_days: [days] }`. */
   saveReminderDays(days: number): Promise<void>;
+  /** `GET /admin/settings/company-bank-account` — reads the platform bank account shown to members. */
+  getCompanyBankAccount?(): Promise<CompanyBankAccount | null>;
+  /** `PUT /admin/settings/company-bank-account` — updates the platform bank account details. */
+  saveCompanyBankAccount?(
+    input: CompanyBankAccount,
+  ): Promise<CompanyBankAccount>;
+  /** `GET /admin/bank-transfers` — lists member bank-transfer contributions for reconciliation. */
+  listBankTransfers?(query?: BankTransferQuery): Promise<BankTransferListPage>;
+  /** `POST /admin/bank-transfers/{id}/approve` — marks a bank transfer as paid after confirming bank receipt. */
+  approveBankTransfer?(id: string): Promise<BankTransferRecord>;
+  /** `POST /admin/bank-transfers/{id}/reject` — declines a bank transfer with a reason. */
+  rejectBankTransfer?(id: string, reason: string): Promise<BankTransferRecord>;
   currentAdmin(role: AdminRole): Promise<AdminUser>;
 }
 
