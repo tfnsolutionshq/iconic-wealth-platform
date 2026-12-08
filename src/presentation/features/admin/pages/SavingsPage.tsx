@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Download, Search, ShieldCheck } from "lucide-react";
+import { Download, Landmark, Search, ShieldCheck } from "lucide-react";
 import type {
   AdminSavingsDashboard,
   AdminSavingsMember,
@@ -11,6 +11,7 @@ import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { useAuth } from "../../../contexts/AuthContext";
 import {
+  Banner,
   Button,
   Card,
   Chips,
@@ -53,6 +54,28 @@ export function AdminSavingsPage() {
   const [tab, setTab] = useState<Tab>("All");
   const [search, setSearch] = useState("");
   const [data, setData] = useState<AdminSavingsDashboard | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [pendingBankCount, setPendingBankCount] = useState(0);
+
+  useEffect(() => {
+    if (!repos.admin.listBankTransfers) return;
+    let live = true;
+    void repos.admin
+      .listBankTransfers({ status: "awaiting_approval", per_page: 1 })
+      .then((res) => {
+        if (!live) return;
+        const count =
+          typeof res.meta.counts?.awaiting_approval === "number"
+            ? res.meta.counts.awaiting_approval
+            : res.meta.total;
+        setPendingBankCount(count);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [repos]);
   /** Table refreshes on every fetch; the chart only reloads on initial/year change. */
   const [loading, setLoading] = useState(true);
   const [chartLoading, setChartLoading] = useState(true);
@@ -71,6 +94,7 @@ export function AdminSavingsPage() {
   useEffect(() => {
     let live = true;
     setLoading(true);
+    setError(null);
     // Only a new year (or the first load) invalidates the monthly bars; status
     // and search only change the member table, so keep the chart visible.
     if (lastFetchedYear.current !== query.year) setChartLoading(true);
@@ -80,11 +104,19 @@ export function AdminSavingsPage() {
         .then((d) => {
           if (live) {
             setData(d);
+            setError(null);
             lastFetchedYear.current = query.year;
           }
         })
         .catch((e) => {
-          if (live) toast((e as Error).message);
+          if (live) {
+            const msg =
+              e instanceof Error && e.message
+                ? e.message
+                : "Could not load savings data. Please check your connection and try again.";
+            setError(msg);
+            toast(msg);
+          }
         })
         .finally(() => {
           if (live) {
@@ -97,7 +129,7 @@ export function AdminSavingsPage() {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [repos, query, toast]);
+  }, [repos, query, toast, attempt]);
 
   const defaultFocusMonth = Math.min(11, clock.now().getMonth() + 1);
   const focusMonth = data?.focus_month ?? defaultFocusMonth;
@@ -150,7 +182,53 @@ export function AdminSavingsPage() {
         }
       />
       <div className="flex flex-col gap-3.5 px-4 py-5 sm:px-8 sm:py-6">
-        <div className="grid gap-3.5 md:grid-cols-4">
+        {pendingBankCount > 0 && (
+          <Banner tone="warn" icon={<Landmark size={18} />}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <b>
+                  {pendingBankCount} bank transfer contribution
+                  {pendingBankCount === 1 ? "" : "s"}
+                </b>{" "}
+                awaiting bank confirmation.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  navigate(`${paths.admin.transactions}?view=bank-transfers`)
+                }
+              >
+                Review bank transfers
+              </Button>
+            </div>
+          </Banner>
+        )}
+        {error && !data && !loading ? (
+          <Card className="mx-auto flex max-w-xl flex-col items-start gap-3 p-6">
+            <b className="text-base text-ink">We couldn’t load savings data</b>
+            <p className="text-sm font-semibold text-mute">{error}</p>
+            <Button size="md" onClick={() => setAttempt((a) => a + 1)}>
+              Try again
+            </Button>
+          </Card>
+        ) : (
+          <>
+            {error && (
+              <Banner tone="fail">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{error}</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setAttempt((a) => a + 1)}
+                  >
+                    Try again
+                  </Button>
+                </div>
+              </Banner>
+            )}
+            <div className="grid gap-3.5 md:grid-cols-4">
           <Kpi
             label="Total saved"
             value={formatNaira(data?.summary.total_saved ?? 0)}
@@ -182,10 +260,23 @@ export function AdminSavingsPage() {
               {focusName} in gold: open until 5 {nextName}
             </p>
           </div>
-          {chartLoading || !data ? (
+          {chartLoading ? (
             <div className="flex h-40 flex-col items-center justify-center gap-2" role="status" aria-live="polite">
               <LoadingSpinner size="sm" />
               <p className="text-sm font-semibold text-mute">Loading savings…</p>
+            </div>
+          ) : !data ? (
+            <div className="flex h-40 flex-col items-center justify-center gap-2 text-center">
+              <p className="text-sm font-semibold text-mute">
+                {error || "Monthly savings chart is unavailable right now."}
+              </p>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setAttempt((a) => a + 1)}
+              >
+                Try again
+              </Button>
             </div>
           ) : (
             <div className="flex h-40 items-end gap-1.5 sm:gap-2.5">
@@ -282,6 +373,8 @@ export function AdminSavingsPage() {
             ]}
             empty="No members match these filters"
           />
+        )}
+          </>
         )}
       </div>
     </>

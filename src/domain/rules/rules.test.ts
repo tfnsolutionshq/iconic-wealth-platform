@@ -10,8 +10,8 @@ const funmi = [tx(0, 20_000), tx(1, 25_000), tx(2, 20_000), tx(2, 10_000, 1), tx
 
 describe('charges', () => {
   it('flat ₦100 platform charge on online payments', () => expect(chargeBreakdown(naira(25_000), undefined, 'Online')).toEqual({ amount: naira(25_000), platformCharge: naira(100), total: naira(25_100) }));
-  it('no platform charge for bank transfers or wallet payments', () => {
-    expect(chargeBreakdown(naira(25_000), undefined, 'Bank Account')).toEqual({ amount: naira(25_000), platformCharge: 0, total: naira(25_000) });
+  it('flat ₦100 platform charge on bank transfers; free for wallet payments', () => {
+    expect(chargeBreakdown(naira(25_000), undefined, 'Bank Account')).toEqual({ amount: naira(25_000), platformCharge: naira(100), total: naira(25_100) });
     expect(chargeBreakdown(naira(25_000), undefined, 'Wallet')).toEqual({ amount: naira(25_000), platformCharge: 0, total: naira(25_000) });
   });
 });

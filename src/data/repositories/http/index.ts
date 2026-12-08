@@ -85,7 +85,13 @@ import type {
   AdminPaystackBalance,
   AdminRepository,
   AuthRepository,
+  BankTransferApiStatus,
+  BankTransferCounts,
+  BankTransferListPage,
+  BankTransferQuery,
+  BankTransferRecord,
   ChangeField,
+  CompanyBankAccount,
   ContributionIntent,
   CreatedAdminMember,
   ContributionRepository,
@@ -3689,6 +3695,269 @@ export class HttpContributionRepository implements ContributionRepository {
       { memberId, year, amountKobo },
     );
   }
+
+  async initiateBankTransfer(amountKobo: Kobo): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>("/savings/bank-transfers", {
+      amount: (amountKobo / 100).toFixed(2),
+    });
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async markBankTransferPaid(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/savings/bank-transfers/${encodeURIComponent(id)}/paid`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async cancelBankTransfer(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/savings/bank-transfers/${encodeURIComponent(id)}/cancel`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+
+  async listBankTransfers(
+    query: BankTransferQuery = {},
+  ): Promise<BankTransferListPage> {
+    const params = buildBankTransferParams(query);
+    const qs = params.toString();
+    const payload = await this.http.get<unknown>(
+      `/savings/bank-transfers${qs ? `?${qs}` : ""}`,
+    );
+    return mapBankTransferListPage(payload);
+  }
+}
+
+function normalizeBankTransferStatus(raw?: string | null): BankTransferApiStatus {
+  const s = (raw ?? "").toLowerCase().trim();
+  if (s === "awaiting_approval" || s === "awaiting_confirmation" || s === "marked_paid" || s === "submitted") {
+    return "awaiting_approval";
+  }
+  if (s === "paid" || s === "approved" || s === "confirmed" || s === "successful" || s === "completed") {
+    return "paid";
+  }
+  if (s === "rejected" || s === "declined" || s === "failed") {
+    return "rejected";
+  }
+  if (s === "cancelled" || s === "canceled" || s === "expired") {
+    return "cancelled";
+  }
+  return "pending";
+}
+
+function mapCompanyBankAccount(raw: unknown): CompanyBankAccount | null {
+  const r = asRecord(raw);
+  const nested = asRecord(
+    r.company_bank_account ?? r.bank_account ?? r.account ?? r,
+  );
+  const bankName =
+    readString(nested.bank_name, nested.bankName, r.bank_name, r.bankName) ?? "";
+  const accountNumber =
+    readString(
+      nested.account_number,
+      nested.accountNumber,
+      r.account_number,
+      r.accountNumber,
+    ) ?? "";
+  const accountName =
+    readString(
+      nested.account_name,
+      nested.accountName,
+      r.account_name,
+      r.accountName,
+    ) ?? "";
+  if (!bankName && !accountNumber && !accountName) return null;
+  return { bankName, accountNumber, accountName };
+}
+
+function mapBankTransferRecord(raw: unknown): BankTransferRecord {
+  const r = asRecord(raw);
+  const transfer = asRecord(r.bank_transfer ?? r.transfer ?? r);
+  const bankObj = asRecord(
+    transfer.company_bank_account ??
+      transfer.bank_account ??
+      transfer.destination_account ??
+      r.company_bank_account ??
+      r.bank_account,
+  );
+  const memberObj = asRecord(
+    transfer.member ?? transfer.user ?? r.member ?? r.user,
+  );
+  const smObj = asRecord(
+    transfer.savings_month ?? transfer.month ?? r.savings_month,
+  );
+  const reviewerObj = asRecord(
+    transfer.approved_by ??
+      transfer.reviewed_by ??
+      transfer.confirmed_by ??
+      transfer.rejected_by,
+  );
+
+  const memberFirst = readString(memberObj.first_name, memberObj.firstName) ?? "";
+  const memberLast = readString(memberObj.last_name, memberObj.lastName) ?? "";
+  const memberName =
+    readString(
+      transfer.member_name,
+      transfer.memberName,
+      memberObj.full_name,
+      memberObj.name,
+    ) ??
+    (`${memberFirst} ${memberLast}`.trim() ||
+      readString(memberObj.email) ||
+      "Member");
+
+  const memberId =
+    readString(
+      transfer.member_code,
+      memberObj.member_id,
+      memberObj.memberId,
+      transfer.member_id,
+      memberObj.id,
+    ) ?? "";
+
+  const monthName = readString(
+    smObj.month_name,
+    smObj.monthName,
+    transfer.month_name,
+    transfer.period_label,
+    transfer.target_label,
+  );
+  const smYear = readString(smObj.year, transfer.year);
+  const targetLabel =
+    monthName && smYear && !monthName.includes(smYear)
+      ? `${monthName} ${smYear}`
+      : monthName || readString(smObj.period, transfer.period) || "Current savings";
+
+  const amountVal =
+    transfer.amount ?? transfer.net_amount ?? transfer.total_amount ?? 0;
+
+  return {
+    id: readString(transfer.id, r.id) ?? "",
+    narrationCode:
+      readString(
+        transfer.narration_code,
+        transfer.narration,
+        transfer.reference_code,
+        transfer.transfer_code,
+        transfer.code,
+        transfer.reference,
+      ) ?? "",
+    reference: readString(transfer.reference, transfer.gateway_reference),
+    memberId,
+    memberName,
+    amountKobo: koboFromApi(amountVal as string | number),
+    targetLabel,
+    bankName:
+      readString(
+        bankObj.bank_name,
+        bankObj.bankName,
+        transfer.bank_name,
+        transfer.bankName,
+      ) ?? "",
+    accountNumber:
+      readString(
+        bankObj.account_number,
+        bankObj.accountNumber,
+        transfer.account_number,
+        transfer.accountNumber,
+      ) ?? "",
+    accountName:
+      readString(
+        bankObj.account_name,
+        bankObj.accountName,
+        transfer.account_name,
+        transfer.accountName,
+      ) ?? "",
+    status: normalizeBankTransferStatus(
+      readString(transfer.status, r.status),
+    ),
+    statusLabel: readString(transfer.status_label, transfer.statusLabel),
+    submittedAt:
+      readString(
+        transfer.paid_at,
+        transfer.marked_paid_at,
+        transfer.submitted_at,
+        transfer.created_at,
+      ) ?? new Date().toISOString(),
+    paidAt: readString(transfer.paid_at, transfer.marked_paid_at) ?? null,
+    expiresAt: readString(transfer.expires_at, transfer.expiresAt) ?? null,
+    confirmedAt:
+      readString(
+        transfer.approved_at,
+        transfer.confirmed_at,
+        transfer.rejected_at,
+      ) ?? null,
+    confirmedBy:
+      readString(
+        transfer.approved_by_name,
+        transfer.reviewed_by_name,
+        reviewerObj.full_name,
+        reviewerObj.name,
+        typeof transfer.approved_by === "string" ? transfer.approved_by : undefined,
+        typeof transfer.confirmed_by === "string" ? transfer.confirmed_by : undefined,
+      ) ?? null,
+    rejectionReason:
+      readString(
+        transfer.rejection_reason,
+        transfer.reason,
+        transfer.reject_reason,
+      ) ?? null,
+  };
+}
+
+function buildBankTransferParams(query: BankTransferQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.status && query.status !== "all") {
+    params.set("status", query.status);
+  }
+  if (query.from) params.set("from", query.from);
+  if (query.to) params.set("to", query.to);
+  if (query.search?.trim()) params.set("search", query.search.trim());
+  if (query.per_page) params.set("per_page", String(query.per_page));
+  if (query.page && query.page > 1) params.set("page", String(query.page));
+  return params;
+}
+
+function mapBankTransferListPage(payload: unknown): BankTransferListPage {
+  const root = asRecord(payload);
+  const unwrapped = unwrapData<unknown>(payload);
+  const dataObj = asRecord(unwrapped);
+  const rawList = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(dataObj.items)
+      ? dataObj.items
+      : Array.isArray(dataObj.data)
+        ? dataObj.data
+        : Array.isArray(dataObj.transfers)
+          ? dataObj.transfers
+          : [];
+  const data = rawList.map(mapBankTransferRecord);
+  const metaRaw = asRecord(root.meta ?? dataObj.meta);
+  const countsRaw = asRecord(metaRaw.counts);
+  const hasCounts = Object.keys(countsRaw).length > 0;
+  const counts: Partial<BankTransferCounts> | undefined = hasCounts
+    ? {
+        all: Number(countsRaw.all ?? countsRaw.total ?? data.length),
+        pending: Number(countsRaw.pending ?? 0),
+        awaiting_approval: Number(
+          countsRaw.awaiting_approval ?? countsRaw.awaiting_confirmation ?? 0,
+        ),
+        paid: Number(countsRaw.paid ?? countsRaw.approved ?? 0),
+        rejected: Number(countsRaw.rejected ?? countsRaw.declined ?? 0),
+        cancelled: Number(countsRaw.cancelled ?? countsRaw.canceled ?? 0),
+      }
+    : undefined;
+  return {
+    data,
+    meta: {
+      current_page: Number(metaRaw.current_page ?? 1),
+      per_page: Number(metaRaw.per_page ?? (data.length || 20)),
+      last_page: Number(metaRaw.last_page ?? 1),
+      total: Number(metaRaw.total ?? data.length),
+      counts,
+    },
+  };
 }
 
 function readMonthIndex(...values: unknown[]): MonthIndex | undefined {
@@ -5334,6 +5603,57 @@ export class HttpAdminRepository implements AdminRepository {
       `/admin/wallet-withdrawals/${encodeURIComponent(id)}/verify`,
     );
     return mapAdminWalletWithdrawal(unwrapData<unknown>(payload) ?? payload);
+  }
+  async getCompanyBankAccount(): Promise<CompanyBankAccount | null> {
+    const payload = await this.http.get<unknown>(
+      "/admin/settings/company-bank-account",
+    );
+    return mapCompanyBankAccount(unwrapData<unknown>(payload) ?? payload);
+  }
+  async saveCompanyBankAccount(
+    input: CompanyBankAccount,
+  ): Promise<CompanyBankAccount> {
+    const payload = await this.http.put<unknown>(
+      "/admin/settings/company-bank-account",
+      {
+        bank_name: input.bankName.trim(),
+        account_number: input.accountNumber.trim(),
+        account_name: input.accountName.trim(),
+      },
+    );
+    return (
+      mapCompanyBankAccount(unwrapData<unknown>(payload) ?? payload) ?? {
+        bankName: input.bankName.trim(),
+        accountNumber: input.accountNumber.trim(),
+        accountName: input.accountName.trim(),
+      }
+    );
+  }
+  async listBankTransfers(
+    query: BankTransferQuery = {},
+  ): Promise<BankTransferListPage> {
+    const params = buildBankTransferParams(query);
+    const qs = params.toString();
+    const payload = await this.http.get<unknown>(
+      `/admin/bank-transfers${qs ? `?${qs}` : ""}`,
+    );
+    return mapBankTransferListPage(payload);
+  }
+  async approveBankTransfer(id: string): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/admin/bank-transfers/${encodeURIComponent(id)}/approve`,
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
+  }
+  async rejectBankTransfer(
+    id: string,
+    reason: string,
+  ): Promise<BankTransferRecord> {
+    const payload = await this.http.post<unknown>(
+      `/admin/bank-transfers/${encodeURIComponent(id)}/reject`,
+      { reason: reason.trim() },
+    );
+    return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
   }
 }
 

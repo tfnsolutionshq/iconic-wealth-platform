@@ -213,6 +213,9 @@ export function WalletPage() {
   const [feeQuote, setFeeQuote] = useState<WalletWithdrawalFee | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
   const [feeError, setFeeError] = useState<string | null>(null);
+  const [withdrawSubmitError, setWithdrawSubmitError] = useState<string | null>(
+    null,
+  );
   const feeReqIdRef = useRef(0);
   const [statementOpen, setStatementOpen] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
@@ -365,6 +368,7 @@ export function WalletPage() {
     setAmountText("");
     setFeeQuote(null);
     setFeeError(null);
+    setWithdrawSubmitError(null);
     setWithdrawOpen(true);
   };
   const effectiveAvailableKobo =
@@ -443,6 +447,7 @@ export function WalletPage() {
   const withdraw = async () => {
     if (amount <= 0 || withdrawError || busy) return;
     setBusy(true);
+    setWithdrawSubmitError(null);
     try {
       await repos.wallet.requestWithdrawal(member.id, amount);
       toast(
@@ -452,7 +457,10 @@ export function WalletPage() {
       setAmountText("");
       await reloadAll();
     } catch (e) {
-      toast((e as Error).message || "Could not submit withdrawal request.");
+      const msg =
+        (e as Error).message || "Could not submit withdrawal request.";
+      setWithdrawSubmitError(msg);
+      toast(msg);
     } finally {
       setBusy(false);
     }
@@ -765,9 +773,17 @@ export function WalletPage() {
           </Banner>
         ) : (
           <>
+            {withdrawSubmitError && (
+              <Banner tone="fail" icon={<TriangleAlert size={20} />}>
+                {withdrawSubmitError}
+              </Banner>
+            )}
             <AmountField
               text={amountText}
-              setText={setAmountText}
+              setText={(v) => {
+                setAmountText(v);
+                if (withdrawSubmitError) setWithdrawSubmitError(null);
+              }}
               error={withdrawError}
               hint={`Available balance ${formatNaira(snap.availableKobo)}.`}
             />
