@@ -19,6 +19,7 @@ import type {
 } from "@/domain/entities";
 import type { BankTransferRecord } from "@/domain/repositories";
 import { demoBankTransferService } from "@/data/demo/bankTransfers";
+import { getPaymentChannels } from "@/data/demo/paymentChannels";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useContributionDraft } from "../../../contexts/ContributionDraftContext";
 import { useServices } from "../../../contexts/ServicesContext";
@@ -61,7 +62,16 @@ export function ReviewPaymentPage() {
   const member = session?.kind === "member" ? session.member : null;
   const { data, error: loadError, reload } = useSavingsDashboard(member);
   const [busy, setBusy] = useState(false);
-  const [method, setMethod] = useState<ContributionPaymentMethod>("Online");
+  const [enabledChannels, setEnabledChannels] = useState(() =>
+    getPaymentChannels(),
+  );
+  const [method, setMethod] = useState<ContributionPaymentMethod>(() => {
+    const ch = getPaymentChannels();
+    if (ch.Online) return "Online";
+    if (ch["Bank Account"]) return "Bank Account";
+    if (ch.Wallet) return "Wallet";
+    return "Online";
+  });
   const [wallet, setWallet] = useState<WalletSnapshot | null>(null);
   const [bankDeadline, setBankDeadline] = useState(
     () => Date.now() + BANK_TRANSFER_WINDOW_MS,
@@ -93,6 +103,26 @@ export function ReviewPaymentPage() {
       active = false;
     };
   }, [repos, member]);
+
+  useEffect(() => {
+    const sync = () => {
+      const next = getPaymentChannels();
+      setEnabledChannels(next);
+      setMethod((curr) => {
+        if (next[curr]) return curr;
+        if (next.Online) return "Online";
+        if (next["Bank Account"]) return "Bank Account";
+        if (next.Wallet) return "Wallet";
+        return "Online";
+      });
+    };
+    window.addEventListener("iwh:payment-channels-changed", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("iwh:payment-channels-changed", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
 
   useEffect(() => {
     if (method !== "Bank Account") return;
@@ -431,71 +461,83 @@ export function ReviewPaymentPage() {
       <div className="flex flex-col gap-2">
         <span className="text-sm font-bold">Payment method</span>
         <div
-          className="grid grid-cols-1 gap-2.5 sm:grid-cols-3"
+          className={cn(
+            "grid grid-cols-1 gap-2.5",
+            Object.values(enabledChannels).filter(Boolean).length === 2
+              ? "sm:grid-cols-2"
+              : Object.values(enabledChannels).filter(Boolean).length >= 3
+                ? "sm:grid-cols-3"
+                : "sm:grid-cols-1",
+          )}
           role="radiogroup"
           aria-label="Payment method"
         >
-          <button
-            type="button"
-            role="radio"
-            aria-checked={method === "Bank Account"}
-            onClick={selectBankMethod}
-            className={methodTile(method === "Bank Account")}
-          >
-            <div className="flex items-center justify-between">
-              <span className={methodIcon(method === "Bank Account")}>
-                <Landmark size={20} />
+          {enabledChannels["Bank Account"] && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={method === "Bank Account"}
+              onClick={selectBankMethod}
+              className={methodTile(method === "Bank Account")}
+            >
+              <div className="flex items-center justify-between">
+                <span className={methodIcon(method === "Bank Account")}>
+                  <Landmark size={20} />
+                </span>
+                <Pill tone="ok">Active</Pill>
+              </div>
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <b className="text-sm">Bank Account</b>
+                <span className="text-[12px] leading-snug font-semibold text-mute">
+                  Direct transfer with narration code.
+                </span>
               </span>
-              <Pill tone="ok">Active</Pill>
-            </div>
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <b className="text-sm">Bank Account</b>
-              <span className="text-[12px] leading-snug font-semibold text-mute">
-                Direct transfer with narration code.
+            </button>
+          )}
+          {enabledChannels.Wallet && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={method === "Wallet"}
+              onClick={() => setMethod("Wallet")}
+              className={methodTile(method === "Wallet")}
+            >
+              <div className="flex items-center justify-between">
+                <span className={methodIcon(method === "Wallet")}>
+                  <Wallet size={20} />
+                </span>
+                <Pill tone="ok">Active</Pill>
+              </div>
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <b className="text-sm">Wallet</b>
+                <span className="text-[12px] leading-snug font-semibold text-mute">
+                  Pay from your wallet balance.
+                </span>
               </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="radio"
-            disabled
-            aria-disabled="true"
-            aria-checked={false}
-            className="flex cursor-not-allowed flex-col gap-2 rounded-card border border-line bg-soft/40 p-3.5 text-left opacity-60"
-          >
-            <div className="flex items-center justify-between">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-input bg-soft text-mute">
-                <Wallet size={20} />
+            </button>
+          )}
+          {enabledChannels.Online && (
+            <button
+              type="button"
+              role="radio"
+              aria-checked={method === "Online"}
+              onClick={() => setMethod("Online")}
+              className={methodTile(method === "Online")}
+            >
+              <div className="flex items-center justify-between">
+                <span className={methodIcon(method === "Online")}>
+                  <CreditCard size={20} />
+                </span>
+                <Pill tone="ok">Active</Pill>
+              </div>
+              <span className="flex min-w-0 flex-col gap-0.5">
+                <b className="text-sm">Online (Paystack)</b>
+                <span className="text-[12px] leading-snug font-semibold text-mute">
+                  Card, bank, or USSD payment.
+                </span>
               </span>
-              <Pill tone="mute">Coming soon</Pill>
-            </div>
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <b className="text-sm text-mute">Wallet</b>
-              <span className="text-[12px] leading-snug font-semibold text-mute">
-                Wallet payment coming soon.
-              </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={method === "Online"}
-            onClick={() => setMethod("Online")}
-            className={methodTile(method === "Online")}
-          >
-            <div className="flex items-center justify-between">
-              <span className={methodIcon(method === "Online")}>
-                <CreditCard size={20} />
-              </span>
-              <Pill tone="ok">Active</Pill>
-            </div>
-            <span className="flex min-w-0 flex-col gap-0.5">
-              <b className="text-sm">Online (Paystack)</b>
-              <span className="text-[12px] leading-snug font-semibold text-mute">
-                Card, bank, or USSD payment.
-              </span>
-            </span>
-          </button>
+            </button>
+          )}
         </div>
       </div>
 

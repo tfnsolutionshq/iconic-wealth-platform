@@ -115,6 +115,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [session, token, user]);
 
+  // Listen for global 401 session-expired events from HttpClient so expired
+  // tokens immediately clear state and route the user back to /login.
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onExpired = () => {
+      clearSavingsDashboardCache();
+      setToken(null);
+      setUser(null);
+      setSession(null);
+      window.localStorage.removeItem(TOKEN_KEY);
+      window.localStorage.removeItem(USER_KEY);
+      window.localStorage.removeItem(SESSION_KEY);
+      if (typeof window.sessionStorage !== "undefined") {
+        window.sessionStorage.removeItem(TOKEN_KEY);
+      }
+      if (
+        window.location.pathname.startsWith("/member") ||
+        window.location.pathname.startsWith("/admin")
+      ) {
+        window.location.replace("/login?expired=1");
+      }
+    };
+    window.addEventListener("iwh:session-expired", onExpired);
+    return () => window.removeEventListener("iwh:session-expired", onExpired);
+  }, []);
+
   const persist = useCallback((next: AuthPayload) => {
     setToken(next.token);
     // Store the repository's user object as-is (snake_case for the live API).
