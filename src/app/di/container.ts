@@ -60,9 +60,23 @@ export function createContainer(): Container {
     }
   };
 
+  // When any authenticated API call returns 401, clear the stale credentials
+  // immediately and notify AuthProvider so the user is routed back to /login
+  // instead of being stranded on a failing modal or dashboard.
+  const handleUnauthorized = () => {
+    setToken(null);
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem("iwh.user");
+      localStorage.removeItem("iwh.session");
+    }
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("iwh:session-expired"));
+    }
+  };
+
   // Every API-backed repository shares one client, so all requests go to the
   // same server base URL in development and production.
-  const http = new HttpClient(env.apiBaseUrl, () => token);
+  const http = new HttpClient(env.apiBaseUrl, () => token, handleUnauthorized);
 
   const repos: Repositories = {
     auth: new HttpAuthRepository(http, setToken),

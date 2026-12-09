@@ -120,6 +120,7 @@ export class HttpClient {
   constructor(
     baseUrl: string,
     private readonly getToken: () => string | null,
+    private readonly onUnauthorized?: () => void,
   ) {
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
@@ -161,6 +162,16 @@ export class HttpClient {
     }
 
     if (!res.ok) {
+      const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+      const isPublicAuthPath =
+        normalizedPath.startsWith("/auth/login") ||
+        normalizedPath.startsWith("/auth/logout") ||
+        normalizedPath.startsWith("/auth/member/register") ||
+        normalizedPath.startsWith("/auth/forgot-password") ||
+        normalizedPath.startsWith("/auth/reset-password");
+      if (res.status === 401 && token && !isPublicAuthPath) {
+        this.onUnauthorized?.();
+      }
       const envelope = payload as
         | Partial<ApiEnvelope<unknown>>
         | null

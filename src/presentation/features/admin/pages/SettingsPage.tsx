@@ -2,13 +2,20 @@ import { Fragment, useEffect, useState } from "react";
 import {
   Ban,
   Check,
+  CreditCard,
   Landmark,
   LoaderCircle,
   Search,
   Shield,
   User,
   Users,
+  Wallet,
 } from "lucide-react";
+import {
+  getPaymentChannels,
+  savePaymentChannels,
+  type PaymentChannelsConfig,
+} from "@/data/demo/paymentChannels";
 import type {
   AdminListItem,
   AdminRoleDefinition,
@@ -253,7 +260,7 @@ export function SettingsPage() {
           options={[
             { value: "roles", label: "Roles and permissions" },
             { value: "platform", label: "Platform settings" },
-            { value: "bank", label: "Company bank account" },
+            { value: "bank", label: "Payments & bank" },
             { value: "admins", label: "Admin users" },
             { value: "notifications", label: "Notifications" },
             ...(sup
@@ -423,6 +430,32 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [channels, setChannels] = useState<PaymentChannelsConfig>(() =>
+    getPaymentChannels(),
+  );
+
+  const toggleChannel = (key: keyof PaymentChannelsConfig, nextVal: boolean) => {
+    const updated: PaymentChannelsConfig = { ...channels, [key]: nextVal };
+    if (!updated.Online && !updated["Bank Account"] && !updated.Wallet) {
+      toast("At least one payment method must remain enabled.");
+      return;
+    }
+    try {
+      savePaymentChannels(updated);
+      setChannels(updated);
+      const label =
+        key === "Online"
+          ? "Paystack"
+          : key === "Bank Account"
+            ? "Bank transfer"
+            : "Wallet";
+      toast(`${label} contributions ${nextVal ? "enabled" : "disabled"}.`);
+    } catch (e: unknown) {
+      toast(
+        e instanceof Error ? e.message : "Could not update payment methods.",
+      );
+    }
+  };
 
   useEffect(() => {
     let live = true;
@@ -513,7 +546,79 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[1.2fr_0.9fr]">
+    <div className="flex flex-col gap-5">
+      <Card className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex flex-col gap-0.5">
+            <h2 className="text-base font-extrabold text-ink">
+              Member contribution payment methods
+            </h2>
+            <p className="text-sm font-semibold text-mute">
+              Choose which payment channels members can use when contributing.
+              You can enable one, two, or all three methods at the same time.
+            </p>
+          </div>
+          <Pill tone="info">
+            {Object.values(channels).filter(Boolean).length} of 3 enabled
+          </Pill>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-3">
+          {[
+            {
+              key: "Online" as const,
+              title: "Online (Paystack)",
+              desc: "Card, bank, or USSD payments via Paystack.",
+              icon: <CreditCard size={18} />,
+            },
+            {
+              key: "Bank Account" as const,
+              title: "Bank transfer",
+              desc: "Direct transfer to the company bank account using a narration code.",
+              icon: <Landmark size={18} />,
+            },
+            {
+              key: "Wallet" as const,
+              title: "Wallet",
+              desc: "Allow members to contribute directly from their wallet balance.",
+              icon: <Wallet size={18} />,
+            },
+          ].map(({ key, title, desc, icon }) => {
+            const on = channels[key];
+            return (
+              <div
+                key={key}
+                className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-soft/40 p-4"
+              >
+                <div className="flex min-w-0 items-start gap-3">
+                  <span
+                    className={`flex size-9 shrink-0 items-center justify-center rounded-xl ${
+                      on
+                        ? "bg-brand-tint text-brand-dark"
+                        : "bg-white text-mute"
+                    }`}
+                  >
+                    {icon}
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <b className="text-sm font-extrabold text-ink">{title}</b>
+                    <span className="text-xs leading-snug font-semibold text-mute">
+                      {desc}
+                    </span>
+                  </div>
+                </div>
+                <Switch
+                  checked={on}
+                  onChange={(e) => toggleChannel(key, e.target.checked)}
+                  aria-label={`Toggle ${title}`}
+                />
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      <div className="grid gap-5 lg:grid-cols-[1.2fr_0.9fr]">
       <Card className="flex flex-col gap-4">
         <div className="flex items-start gap-3">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-tint text-brand">
@@ -606,6 +711,7 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
           </Banner>
         )}
       </Card>
+    </div>
     </div>
   );
 }
