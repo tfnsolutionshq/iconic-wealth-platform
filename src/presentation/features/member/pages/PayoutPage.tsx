@@ -57,7 +57,24 @@ export function PayoutPage() {
     (activeMonth?.savedAmount ?? 0);
 
   const payout = parseDate(payoutJourney.payoutDate);
-  const onTrack = viewState.isCatchUpMode || summary.defaultedMonths === 0;
+  const eligibility = dashboard.interestEligibility ?? null;
+  const fallbackEligible =
+    viewState.isCatchUpMode || summary.defaultedMonths === 0;
+  const isEligible =
+    eligibility !== null ? eligibility.eligible : fallbackEligible;
+  const eligibilityLabel =
+    eligibility?.label ||
+    (isEligible === true
+      ? "Eligible"
+      : isEligible === false
+        ? "Not eligible"
+        : "Pending");
+  const eligibilityReason =
+    eligibility !== null
+      ? eligibility.reason
+      : !fallbackEligible
+        ? "Interest isn’t included this year because a month closed with nothing saved. Your savings are paid out in full."
+        : null;
   const steps = [...(payoutJourney.steps ?? [])].sort(
     (a, b) => a.step - b.step,
   );
@@ -168,13 +185,17 @@ export function PayoutPage() {
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 py-2.5 text-[15px]">
           <span className="font-semibold text-mute">Interest eligibility</span>
-          {onTrack ? (
+          {isEligible === true ? (
             <Pill tone="ok" icon={<Shield size={12} />}>
-              On track
+              {eligibilityLabel}
+            </Pill>
+          ) : isEligible === false ? (
+            <Pill tone="fail" icon={<X size={12} />}>
+              {eligibilityLabel}
             </Pill>
           ) : (
-            <Pill tone="fail" icon={<X size={12} />}>
-              Not eligible
+            <Pill tone="pending" icon={<Shield size={12} />}>
+              {eligibilityLabel}
             </Pill>
           )}
         </div>
@@ -189,10 +210,10 @@ export function PayoutPage() {
         />
       </Card>
 
-      {!onTrack && (
+      {(isEligible === false || eligibilityReason) && (
         <Banner tone="warn" icon={<Shield size={20} />}>
-          Interest isn’t included this year because a month closed with nothing
-          saved. Your savings are paid out in full.
+          {eligibilityReason ||
+            "Interest isn’t included this year. Your savings are paid out in full."}
         </Banner>
       )}
 
