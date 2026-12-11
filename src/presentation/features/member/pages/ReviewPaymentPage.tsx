@@ -486,10 +486,13 @@ export function ReviewPaymentPage() {
                 </span>
                 <Pill tone="ok">Active</Pill>
               </div>
-              <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex min-w-0 flex-col gap-1">
                 <b className="text-sm">Bank Account</b>
                 <span className="text-[12px] leading-snug font-semibold text-mute">
                   Direct transfer with narration code.
+                </span>
+                <span className="text-[11px] leading-snug font-bold text-ok">
+                  Confirms in 24–72 hrs · no gateway fee
                 </span>
               </span>
             </button>
@@ -508,10 +511,13 @@ export function ReviewPaymentPage() {
                 </span>
                 <Pill tone="ok">Active</Pill>
               </div>
-              <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex min-w-0 flex-col gap-1">
                 <b className="text-sm">Wallet</b>
                 <span className="text-[12px] leading-snug font-semibold text-mute">
                   Pay from your wallet balance.
+                </span>
+                <span className="text-[11px] leading-snug font-bold text-ok">
+                  Confirms instantly · no extra fee
                 </span>
               </span>
             </button>
@@ -530,10 +536,13 @@ export function ReviewPaymentPage() {
                 </span>
                 <Pill tone="ok">Active</Pill>
               </div>
-              <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex min-w-0 flex-col gap-1">
                 <b className="text-sm">Online (Paystack)</b>
                 <span className="text-[12px] leading-snug font-semibold text-mute">
                   Card, bank, or USSD payment.
+                </span>
+                <span className="text-[11px] leading-snug font-bold text-pending">
+                  Confirms instantly · attracts a gateway charge
                 </span>
               </span>
             </button>
@@ -680,8 +689,9 @@ export function ReviewPaymentPage() {
           </Banner>
         ) : (
           <Banner tone="neutral" icon={<Info size={20} />}>
-            Transfer the exact total to the account above, then tap “I have
-            paid”. Your savings update only after we confirm the transfer.
+            Transfer the exact total with the narration code above, then tap “I
+            have sent the money”. Bank transfers take 24–72 hours to confirm
+            with no extra gateway fee.
           </Banner>
         )
       ) : method === "Wallet" ? (
@@ -704,9 +714,9 @@ export function ReviewPaymentPage() {
         )
       ) : (
         <Banner tone="info" icon={<Lock size={20} />}>
-          You’ll pay {formatNaira(b.total)} on Paystack’s secure page — this
-          includes the {formatNaira(b.platformCharge)} platform charge. Your
-          savings update once Paystack confirms the payment.
+          You’ll pay {formatNaira(b.total)} on Paystack’s secure page (includes
+          the {formatNaira(b.platformCharge)} platform charge; Paystack gateway
+          charges also apply). Payment confirms instantly.
         </Banner>
       )}
 
