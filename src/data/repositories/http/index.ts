@@ -2844,6 +2844,14 @@ interface ApiSavingsDashboard {
     defaulted_months: number;
     streak: number;
   };
+  interest_eligibility?: {
+    year?: number;
+    eligible?: boolean | null;
+    status?: string;
+    label?: string;
+    reason?: string | null;
+    is_final?: boolean;
+  } | null;
   payout_journey: {
     year: number;
     payout_date: string;
@@ -2923,6 +2931,25 @@ function mapSavingsDashboard(d: ApiSavingsDashboard): SavingsDashboard {
       defaultedMonths: d.summary.defaulted_months,
       streak: d.summary.streak,
     },
+    interestEligibility: d.interest_eligibility
+      ? {
+          year: d.interest_eligibility.year ?? d.summary.year,
+          eligible:
+            typeof d.interest_eligibility.eligible === "boolean"
+              ? d.interest_eligibility.eligible
+              : null,
+          status: d.interest_eligibility.status ?? "",
+          label:
+            d.interest_eligibility.label ??
+            (d.interest_eligibility.eligible === true
+              ? "Eligible"
+              : d.interest_eligibility.eligible === false
+                ? "Not eligible"
+                : "Pending"),
+          reason: d.interest_eligibility.reason ?? null,
+          isFinal: Boolean(d.interest_eligibility.is_final),
+        }
+      : null,
     payoutJourney: {
       year: d.payout_journey.year,
       payoutDate: d.payout_journey.payout_date,

@@ -216,6 +216,15 @@ export interface AdminSavingsDashboard {
   members: AdminSavingsMember[];
 }
 
+export interface InterestEligibility {
+  year: number;
+  eligible: boolean | null;
+  status: string;
+  label: string;
+  reason: string | null;
+  isFinal: boolean;
+}
+
 export interface SavingsDashboard {
   isCatchUp?: boolean;
   activeMonth: SavingsPeriod | null;
@@ -229,6 +238,7 @@ export interface SavingsDashboard {
     defaultedMonths: number;
     streak: number;
   };
+  interestEligibility?: InterestEligibility | null;
   payoutJourney: {
     year: number;
     payoutDate: string;
