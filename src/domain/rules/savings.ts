@@ -13,9 +13,21 @@ export interface PlatformSettings {
   payoutDates: Record<number, string>;   // on or before 14 December
   /** Day of the following month (1–28) when each savings month auto-locks (default 5th). */
   lockDayByYear?: Record<number, number>;
+  /** Per-year interest eligibility and formula configuration (all optional on the API). */
+  interestRulesByYear?: Record<number, InterestCycleRules>;
   platformCharge: Kobo;
   /** Collection account shown for the Bank Account method. */
   bankTransfer: BankTransferAccount;
+}
+export interface InterestCycleRules {
+  /** Missed (defaulted) months that make a member ineligible for interest. */
+  defaultLimit: number | null;
+  /** Last month (1–12, e.g. 10 = October) included in interest accrual. */
+  lastMonth: number | null;
+  /** Days per month used in the interest formula (e.g. 30). */
+  daysPerMonth: number | null;
+  /** Days per year used in the interest formula (e.g. 365). */
+  daysPerYear: number | null;
 }
 export const DEFAULT_SETTINGS: PlatformSettings = {
   minimumByYear: { 2026: naira(10_000), 2027: naira(10_000) }, cutoffMonth: 8, lastSavingsMonth: 10,

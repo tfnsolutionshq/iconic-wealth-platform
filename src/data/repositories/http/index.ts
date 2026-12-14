@@ -4046,6 +4046,26 @@ function mapSavingsCycles(payload: unknown): PlatformSettings {
         [year]: Math.round(lockDay),
       };
     }
+    const defaultLimit = readNumber(row.interest_default_limit);
+    const lastMonth = readNumber(row.interest_last_month);
+    const daysPerMonth = readNumber(row.interest_days_per_month);
+    const daysPerYear = readNumber(row.interest_days_per_year);
+    if (
+      defaultLimit !== undefined ||
+      lastMonth !== undefined ||
+      daysPerMonth !== undefined ||
+      daysPerYear !== undefined
+    ) {
+      settings.interestRulesByYear = {
+        ...(settings.interestRulesByYear ?? {}),
+        [year]: {
+          defaultLimit: defaultLimit ?? null,
+          lastMonth: lastMonth ?? null,
+          daysPerMonth: daysPerMonth ?? null,
+          daysPerYear: daysPerYear ?? null,
+        },
+      };
+    }
   }
   return settings;
 }
@@ -4090,6 +4110,18 @@ export class HttpSettingsRepository implements SettingsRepository {
       ...(update.savingsLockDay !== undefined
         ? { lock_day: update.savingsLockDay }
         : {}),
+      ...(update.interestDefaultLimit !== undefined
+        ? { interest_default_limit: update.interestDefaultLimit }
+        : {}),
+      ...(update.interestLastMonth !== undefined
+        ? { interest_last_month: update.interestLastMonth }
+        : {}),
+      ...(update.interestDaysPerMonth !== undefined
+        ? { interest_days_per_month: update.interestDaysPerMonth }
+        : {}),
+      ...(update.interestDaysPerYear !== undefined
+        ? { interest_days_per_year: update.interestDaysPerYear }
+        : {}),
     });
     const settings = mapSavingsCycles(payload);
     settings.minimumByYear[update.year] = update.minimumPerPayment;
@@ -4102,6 +4134,20 @@ export class HttpSettingsRepository implements SettingsRepository {
         [update.year]: update.savingsLockDay,
       };
     }
+    const prevRules = settings.interestRulesByYear?.[update.year];
+    settings.interestRulesByYear = {
+      ...(settings.interestRulesByYear ?? {}),
+      [update.year]: {
+        defaultLimit:
+          update.interestDefaultLimit ?? prevRules?.defaultLimit ?? null,
+        lastMonth:
+          update.interestLastMonth ?? prevRules?.lastMonth ?? null,
+        daysPerMonth:
+          update.interestDaysPerMonth ?? prevRules?.daysPerMonth ?? null,
+        daysPerYear:
+          update.interestDaysPerYear ?? prevRules?.daysPerYear ?? null,
+      },
+    };
     return settings;
   }
   async requestRuleChange({
