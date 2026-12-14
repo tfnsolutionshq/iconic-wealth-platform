@@ -4010,6 +4010,7 @@ function mapSavingsCycles(payload: unknown): PlatformSettings {
     ...DEFAULT_SETTINGS,
     minimumByYear: { ...DEFAULT_SETTINGS.minimumByYear },
     payoutDates: { ...DEFAULT_SETTINGS.payoutDates },
+    lockDayByYear: { ...(DEFAULT_SETTINGS.lockDayByYear ?? { 2026: 5, 2027: 5 }) },
     bankTransfer: { ...DEFAULT_SETTINGS.bankTransfer },
   };
 
@@ -4033,6 +4034,18 @@ function mapSavingsCycles(payload: unknown): PlatformSettings {
     if (cutoff !== undefined) settings.cutoffMonth = cutoff;
     const payoutDate = readString(row.payout_date, row.payoutDate);
     if (payoutDate) settings.payoutDates[year] = payoutDate;
+    const lockDay = readNumber(
+      row.savings_lock_day,
+      row.lock_day,
+      row.month_close_day,
+      row.close_day,
+    );
+    if (lockDay !== undefined && lockDay >= 1 && lockDay <= 28) {
+      settings.lockDayByYear = {
+        ...(settings.lockDayByYear ?? {}),
+        [year]: Math.round(lockDay),
+      };
+    }
   }
   return settings;
 }
@@ -4074,12 +4087,21 @@ export class HttpSettingsRepository implements SettingsRepository {
       platform_charge_per_payment: toNaira(update.platformChargePerPayment),
       mid_year_cutoff_month: MONTHS[update.cutoffMonth],
       payout_date: update.payoutDate,
+      ...(update.savingsLockDay !== undefined
+        ? { lock_day: update.savingsLockDay }
+        : {}),
     });
     const settings = mapSavingsCycles(payload);
     settings.minimumByYear[update.year] = update.minimumPerPayment;
     settings.platformCharge = update.platformChargePerPayment;
     settings.cutoffMonth = update.cutoffMonth;
     settings.payoutDates[update.year] = update.payoutDate;
+    if (update.savingsLockDay !== undefined) {
+      settings.lockDayByYear = {
+        ...(settings.lockDayByYear ?? {}),
+        [update.year]: update.savingsLockDay,
+      };
+    }
     return settings;
   }
   async requestRuleChange({

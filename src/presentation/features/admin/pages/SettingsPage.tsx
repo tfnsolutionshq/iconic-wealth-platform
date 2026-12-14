@@ -716,6 +716,16 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
   );
 }
 
+function ordinalDay(n: number): string {
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th`;
+  const mod10 = n % 10;
+  if (mod10 === 1) return `${n}st`;
+  if (mod10 === 2) return `${n}nd`;
+  if (mod10 === 3) return `${n}rd`;
+  return `${n}th`;
+}
+
 function PlatformTab({
   sup,
   busy,
@@ -731,6 +741,7 @@ function PlatformTab({
   const [year, setYear] = useState("2027");
   const [minimum, setMinimum] = useState("10000");
   const [cutoff, setCutoff] = useState("8");
+  const [lockDay, setLockDay] = useState("5");
   const [payout, setPayout] = useState("2027-12-14");
   const [charge, setCharge] = useState("");
   const [ruleOpen, setRuleOpen] = useState(false);
@@ -759,6 +770,7 @@ function PlatformTab({
         const y = Number(year);
         setMinimum(String(Math.round((s.minimumByYear[y] ?? 0) / 100)));
         setCutoff(String(s.cutoffMonth));
+        setLockDay(String(s.lockDayByYear?.[y] ?? 5));
         setPayout(s.payoutDates[y] ?? `${year}-12-14`);
         setCharge(formatNaira(s.platformCharge));
       })
@@ -776,8 +788,13 @@ function PlatformTab({
   const save = async () => {
     const y = Number(year);
     const min = Number(minimum.replace(/\D/g, ""));
+    const parsedLockDay = Number(lockDay.replace(/\D/g, ""));
     if (!min || min < 1000) {
       toast("Minimum must be at least ₦1,000.");
+      return;
+    }
+    if (!parsedLockDay || parsedLockDay < 1 || parsedLockDay > 28) {
+      toast("Savings lock day must be a day of the month between 1 and 28.");
       return;
     }
     if (
@@ -799,6 +816,10 @@ function PlatformTab({
         changes.push(
           `cut-off ${MONTHS[before.cutoffMonth]} → ${MONTHS[Number(cutoff)]}`,
         );
+      if ((before.lockDayByYear?.[y] ?? 5) !== parsedLockDay)
+        changes.push(
+          `lock day ${ordinalDay(before.lockDayByYear?.[y] ?? 5)} → ${ordinalDay(parsedLockDay)}`,
+        );
       if (before.payoutDates[y] !== payout)
         changes.push(`payout date → ${payout}`);
       if (!changes.length) {
@@ -812,6 +833,7 @@ function PlatformTab({
         platformChargePerPayment: naira(chargeNaira),
         cutoffMonth: Number(cutoff) as MonthIndex,
         payoutDate: payout,
+        savingsLockDay: parsedLockDay,
       });
       toast("Platform settings saved.");
     } catch (e) {
@@ -882,6 +904,28 @@ function PlatformTab({
           onChange={(e) => setCutoff(e.target.value)}
         />
         <TextField
+          label="Savings lock day"
+          inputMode="numeric"
+          placeholder="e.g. 5"
+          maxLength={2}
+          value={lockDay}
+          disabled={!sup}
+          hint={
+            Number(lockDay) >= 1 && Number(lockDay) <= 28
+              ? `Each month closes at the end of the ${ordinalDay(Number(lockDay))} of the next month`
+              : "Enter a day of the month (1–28), e.g. 3, 5, or 6"
+          }
+          error={
+            lockDay.length > 0 &&
+            (Number(lockDay) < 1 || Number(lockDay) > 28)
+              ? "Enter a valid day between 1 and 28."
+              : undefined
+          }
+          onChange={(e) =>
+            setLockDay(e.target.value.replace(/\D/g, "").slice(0, 2))
+          }
+        />
+        <TextField
           label="Payout date"
           type="date"
           value={payout}
@@ -916,7 +960,7 @@ function PlatformTab({
           ["Monthly target", "Set by each member; optional, never enforced"],
           [
             "Month closes",
-            "End of the 5th of the next month, or earlier when the member locks it (needs at least the minimum)",
+            `End of the ${ordinalDay(Number(lockDay) >= 1 && Number(lockDay) <= 28 ? Number(lockDay) : 5)} of the next month, or earlier when the member locks it (needs at least the minimum)`,
           ],
           [
             "Mid-year joiners",
