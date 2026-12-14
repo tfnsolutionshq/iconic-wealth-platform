@@ -11,13 +11,15 @@ export interface PlatformSettings {
   cutoffMonth: MonthIndex;               // approved after this month → savings start next January (default September)
   lastSavingsMonth: MonthIndex;          // November; December is payout month
   payoutDates: Record<number, string>;   // on or before 14 December
+  /** Day of the following month (1–28) when each savings month auto-locks (default 5th). */
+  lockDayByYear?: Record<number, number>;
   platformCharge: Kobo;
   /** Collection account shown for the Bank Account method. */
   bankTransfer: BankTransferAccount;
 }
 export const DEFAULT_SETTINGS: PlatformSettings = {
   minimumByYear: { 2026: naira(10_000), 2027: naira(10_000) }, cutoffMonth: 8, lastSavingsMonth: 10,
-  payoutDates: { 2026: '2026-12-12', 2027: '2027-12-14' }, platformCharge: naira(100),
+  payoutDates: { 2026: '2026-12-12', 2027: '2027-12-14' }, lockDayByYear: { 2026: 5, 2027: 5 }, platformCharge: naira(100),
   bankTransfer: { bankName: 'GTBank', accountNumber: '0123456789', accountName: 'ICONIC WEALTH HUB LTD' },
 };
 /** Bank details are platform configuration; fall back to the approved defaults if the API omits them. */

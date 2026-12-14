@@ -275,6 +275,8 @@ export interface SavingsCycleUpdate {
   platformChargePerPayment: Kobo;
   cutoffMonth: MonthIndex;
   payoutDate: string;
+  /** Day of the following month (1–28) when each savings month locks. */
+  savingsLockDay?: number;
 }
 
 export interface SettingsRepository {
