@@ -277,6 +277,14 @@ export interface SavingsCycleUpdate {
   payoutDate: string;
   /** Day of the following month (1–28) when each savings month locks. */
   savingsLockDay?: number;
+  /** Missed months that make a member ineligible for interest (`interest_default_limit`). */
+  interestDefaultLimit?: number;
+  /** Last month (1–12, e.g. 10 = October) included in interest calculation (`interest_last_month`). */
+  interestLastMonth?: number;
+  /** Days per month used in the interest formula (`interest_days_per_month`). */
+  interestDaysPerMonth?: number;
+  /** Days per year used in the interest formula (`interest_days_per_year`). */
+  interestDaysPerYear?: number;
 }
 
 export interface SettingsRepository {

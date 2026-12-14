@@ -742,6 +742,10 @@ function PlatformTab({
   const [minimum, setMinimum] = useState("10000");
   const [cutoff, setCutoff] = useState("8");
   const [lockDay, setLockDay] = useState("5");
+  const [interestDefaultLimit, setInterestDefaultLimit] = useState("");
+  const [interestLastMonth, setInterestLastMonth] = useState("");
+  const [interestDaysPerMonth, setInterestDaysPerMonth] = useState("");
+  const [interestDaysPerYear, setInterestDaysPerYear] = useState("");
   const [payout, setPayout] = useState("2027-12-14");
   const [charge, setCharge] = useState("");
   const [ruleOpen, setRuleOpen] = useState(false);
@@ -771,6 +775,27 @@ function PlatformTab({
         setMinimum(String(Math.round((s.minimumByYear[y] ?? 0) / 100)));
         setCutoff(String(s.cutoffMonth));
         setLockDay(String(s.lockDayByYear?.[y] ?? 5));
+        const rules = s.interestRulesByYear?.[y];
+        setInterestDefaultLimit(
+          rules?.defaultLimit !== null && rules?.defaultLimit !== undefined
+            ? String(rules.defaultLimit)
+            : "",
+        );
+        setInterestLastMonth(
+          rules?.lastMonth !== null && rules?.lastMonth !== undefined
+            ? String(rules.lastMonth)
+            : "",
+        );
+        setInterestDaysPerMonth(
+          rules?.daysPerMonth !== null && rules?.daysPerMonth !== undefined
+            ? String(rules.daysPerMonth)
+            : "",
+        );
+        setInterestDaysPerYear(
+          rules?.daysPerYear !== null && rules?.daysPerYear !== undefined
+            ? String(rules.daysPerYear)
+            : "",
+        );
         setPayout(s.payoutDates[y] ?? `${year}-12-14`);
         setCharge(formatNaira(s.platformCharge));
       })
@@ -789,12 +814,46 @@ function PlatformTab({
     const y = Number(year);
     const min = Number(minimum.replace(/\D/g, ""));
     const parsedLockDay = Number(lockDay.replace(/\D/g, ""));
+    const parsedDefaultLimit = interestDefaultLimit.trim()
+      ? Number(interestDefaultLimit.replace(/\D/g, ""))
+      : undefined;
+    const parsedLastMonth = interestLastMonth.trim()
+      ? Number(interestLastMonth.replace(/\D/g, ""))
+      : undefined;
+    const parsedDaysPerMonth = interestDaysPerMonth.trim()
+      ? Number(interestDaysPerMonth.replace(/\D/g, ""))
+      : undefined;
+    const parsedDaysPerYear = interestDaysPerYear.trim()
+      ? Number(interestDaysPerYear.replace(/\D/g, ""))
+      : undefined;
+
     if (!min || min < 1000) {
       toast("Minimum must be at least ₦1,000.");
       return;
     }
     if (!parsedLockDay || parsedLockDay < 1 || parsedLockDay > 28) {
       toast("Savings lock day must be a day of the month between 1 and 28.");
+      return;
+    }
+    if (
+      parsedDefaultLimit !== undefined &&
+      (parsedDefaultLimit < 1 || parsedDefaultLimit > 12)
+    ) {
+      toast("Interest default limit must be between 1 and 12 months.");
+      return;
+    }
+    if (
+      parsedDaysPerMonth !== undefined &&
+      (parsedDaysPerMonth < 1 || parsedDaysPerMonth > 31)
+    ) {
+      toast("Interest days per month must be between 1 and 31.");
+      return;
+    }
+    if (
+      parsedDaysPerYear !== undefined &&
+      (parsedDaysPerYear < 1 || parsedDaysPerYear > 366)
+    ) {
+      toast("Interest days per year must be between 1 and 366.");
       return;
     }
     if (
@@ -807,6 +866,7 @@ function PlatformTab({
     setBusy(true);
     try {
       const before = await repos.settings.get();
+      const beforeRules = before.interestRulesByYear?.[y];
       const changes: string[] = [];
       if (Math.round((before.minimumByYear[y] ?? 0) / 100) !== min)
         changes.push(
@@ -819,6 +879,22 @@ function PlatformTab({
       if ((before.lockDayByYear?.[y] ?? 5) !== parsedLockDay)
         changes.push(
           `lock day ${ordinalDay(before.lockDayByYear?.[y] ?? 5)} → ${ordinalDay(parsedLockDay)}`,
+        );
+      if ((beforeRules?.defaultLimit ?? undefined) !== parsedDefaultLimit)
+        changes.push(
+          `interest default limit → ${parsedDefaultLimit ?? "default"}`,
+        );
+      if ((beforeRules?.lastMonth ?? undefined) !== parsedLastMonth)
+        changes.push(
+          `interest last month → ${parsedLastMonth ? MONTHS[parsedLastMonth - 1] : "default"}`,
+        );
+      if ((beforeRules?.daysPerMonth ?? undefined) !== parsedDaysPerMonth)
+        changes.push(
+          `interest days/month → ${parsedDaysPerMonth ?? "default"}`,
+        );
+      if ((beforeRules?.daysPerYear ?? undefined) !== parsedDaysPerYear)
+        changes.push(
+          `interest days/year → ${parsedDaysPerYear ?? "default"}`,
         );
       if (before.payoutDates[y] !== payout)
         changes.push(`payout date → ${payout}`);
@@ -834,6 +910,10 @@ function PlatformTab({
         cutoffMonth: Number(cutoff) as MonthIndex,
         payoutDate: payout,
         savingsLockDay: parsedLockDay,
+        interestDefaultLimit: parsedDefaultLimit,
+        interestLastMonth: parsedLastMonth,
+        interestDaysPerMonth: parsedDaysPerMonth,
+        interestDaysPerYear: parsedDaysPerYear,
       });
       toast("Platform settings saved.");
     } catch (e) {
@@ -939,6 +1019,96 @@ function PlatformTab({
           readOnly
           hint="Fixed by policy; request a rule change to revisit it"
         />
+        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-soft/40 p-4">
+          <div className="flex flex-col gap-0.5">
+            <b className="text-sm font-extrabold text-ink">
+              Interest eligibility &amp; formula
+            </b>
+            <span className="text-xs font-semibold text-mute">
+              Optional rules for year-end interest eligibility and day-count
+              calculation.
+            </span>
+          </div>
+          <TextField
+            label="Interest default limit (missed months)"
+            inputMode="numeric"
+            placeholder="e.g. 2"
+            maxLength={2}
+            value={interestDefaultLimit}
+            disabled={!sup}
+            hint="Members who default for this many months are marked ineligible for interest (optional)"
+            error={
+              interestDefaultLimit.length > 0 &&
+              (Number(interestDefaultLimit) < 1 ||
+                Number(interestDefaultLimit) > 12)
+                ? "Enter a value between 1 and 12 months."
+                : undefined
+            }
+            onChange={(e) =>
+              setInterestDefaultLimit(
+                e.target.value.replace(/\D/g, "").slice(0, 2),
+              )
+            }
+          />
+          <SelectField
+            label="Interest last month"
+            value={interestLastMonth}
+            disabled={!sup}
+            hint="Last month included in interest calculation (optional, e.g. October = 10)"
+            options={[
+              { value: "", label: "Use system default" },
+              ...MONTHS.slice(0, 12).map((m, i) => ({
+                value: String(i + 1),
+                label: `${m} (${i + 1})`,
+              })),
+            ]}
+            onChange={(e) => setInterestLastMonth(e.target.value)}
+          />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField
+              label="Days per month"
+              inputMode="numeric"
+              placeholder="e.g. 30"
+              maxLength={2}
+              value={interestDaysPerMonth}
+              disabled={!sup}
+              hint="Used in interest formula (optional)"
+              error={
+                interestDaysPerMonth.length > 0 &&
+                (Number(interestDaysPerMonth) < 1 ||
+                  Number(interestDaysPerMonth) > 31)
+                  ? "Enter 1–31 days."
+                  : undefined
+              }
+              onChange={(e) =>
+                setInterestDaysPerMonth(
+                  e.target.value.replace(/\D/g, "").slice(0, 2),
+                )
+              }
+            />
+            <TextField
+              label="Days per year"
+              inputMode="numeric"
+              placeholder="e.g. 365"
+              maxLength={3}
+              value={interestDaysPerYear}
+              disabled={!sup}
+              hint="Used in interest formula (optional)"
+              error={
+                interestDaysPerYear.length > 0 &&
+                (Number(interestDaysPerYear) < 1 ||
+                  Number(interestDaysPerYear) > 366)
+                  ? "Enter 1–366 days."
+                  : undefined
+              }
+              onChange={(e) =>
+                setInterestDaysPerYear(
+                  e.target.value.replace(/\D/g, "").slice(0, 3),
+                )
+              }
+            />
+          </div>
+        </div>
         {!sup && (
           <Banner tone="neutral">
             Only a Super Admin can edit these settings.
@@ -952,33 +1122,66 @@ function PlatformTab({
           </div>
         )}
       </Card>
-      <Card className="flex w-full flex-col gap-1">
+      <Card className="flex w-full flex-col gap-1 lg:sticky lg:top-6">
         <h2 className="mb-1.5 text-base font-extrabold">How savings work</h2>
-        {[
-          ["Savings months", "January to November; December is payout month"],
-          ["Payments", "Any number per month; each at least the minimum"],
-          ["Monthly target", "Set by each member; optional, never enforced"],
-          [
-            "Month closes",
-            `End of the ${ordinalDay(Number(lockDay) >= 1 && Number(lockDay) <= 28 ? Number(lockDay) : 5)} of the next month, or earlier when the member locks it (needs at least the minimum)`,
-          ],
-          [
-            "Mid-year joiners",
-            "Clear catch-up months (minimum each) before the current month counts",
-          ],
-          [
-            "Platform charge",
-            `${charge} per payment, shown in the member’s total`,
-          ],
-          [
-            "Missed month",
-            "Interest affected by default; exceptions need Super Admin approval",
-          ],
-          [
-            "Community access",
-            "After the first confirmed payment of at least the minimum",
-          ],
-        ].map(([label, detail]) => (
+        {(() => {
+          const minDisplay = formatNaira(
+            naira(Number(minimum.replace(/\D/g, "")) || 10000),
+          );
+          const lockDayNum =
+            Number(lockDay) >= 1 && Number(lockDay) <= 28 ? Number(lockDay) : 5;
+          const cutoffLabel = MONTHS[Number(cutoff)] ?? "December";
+          const lastMonthLabel = interestLastMonth
+            ? MONTHS[Number(interestLastMonth) - 1]
+            : null;
+          return [
+            [
+              "Savings months",
+              payout
+                ? `January to November; payout on or before ${payout}`
+                : "January to November; December is payout month",
+            ],
+            [
+              "Payments",
+              `Any number per month; each at least ${minDisplay}`,
+            ],
+            ["Monthly target", "Set by each member; optional, never enforced"],
+            [
+              "Month closes",
+              `End of the ${ordinalDay(lockDayNum)} of the next month, or earlier when the member locks it (needs at least ${minDisplay})`,
+            ],
+            [
+              "Mid-year joiners",
+              `Cut-off ${cutoffLabel}; clear catch-up months (${minDisplay} each) before the current month counts`,
+            ],
+            [
+              "Platform charge",
+              `${charge || "₦0"} per payment, shown in the member’s total`,
+            ],
+            [
+              "Missed month",
+              interestDefaultLimit.trim()
+                ? `Ineligible for interest after ${interestDefaultLimit} missed month${Number(interestDefaultLimit) === 1 ? "" : "s"}; exceptions need Super Admin approval`
+                : "Interest affected by default; exceptions need Super Admin approval",
+            ],
+            [
+              "Interest last month",
+              lastMonthLabel
+                ? `Interest accrues up to ${lastMonthLabel}`
+                : "Uses default savings cycle end month",
+            ],
+            [
+              "Interest day count",
+              interestDaysPerMonth.trim() || interestDaysPerYear.trim()
+                ? `${interestDaysPerMonth.trim() || "—"} days/month · ${interestDaysPerYear.trim() || "—"} days/year`
+                : "Uses default system day count",
+            ],
+            [
+              "Community access",
+              `After the first confirmed payment of at least ${minDisplay}`,
+            ],
+          ];
+        })().map(([label, detail]) => (
           <div
             key={label}
             className="flex items-start justify-between gap-3 border-b border-line py-[9px] text-sm"
