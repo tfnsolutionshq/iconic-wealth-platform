@@ -194,7 +194,7 @@ function AmountField({
 
 /** Wallet: spendable balance plus a financial overview — top-ups, withdrawals and a filterable ledger. */
 export function WalletPage() {
-  const { session } = useAuth();
+  const { session, updateMember } = useAuth();
   const { repos } = useServices();
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -274,6 +274,32 @@ export function WalletPage() {
   useEffect(() => {
     void reloadWallet();
   }, [reloadWallet]);
+
+  const memberId = member?.id;
+  useEffect(() => {
+    if (!member || !memberId || !repos.payout.getPayoutAccount) return;
+    let cancelled = false;
+    repos.payout
+      .getPayoutAccount(memberId)
+      .then((acct) => {
+        if (cancelled || !acct) return;
+        const curr = member.payoutAccount;
+        const changed =
+          !curr ||
+          curr.bankCode !== acct.bankCode ||
+          curr.bankName !== acct.bankName ||
+          curr.accountNumber !== acct.accountNumber ||
+          curr.accountName !== acct.accountName;
+        if (changed) {
+          updateMember({ ...member, payoutAccount: acct });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId, repos.payout]);
 
   useEffect(() => {
     void reloadTransactions();

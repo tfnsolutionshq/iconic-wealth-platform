@@ -29,12 +29,14 @@ function Shell({
 }: FieldShell & { id: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col">
-      <label htmlFor={id} className="text-sm font-bold">
-        {label}
-        {optional && (
-          <span className="font-semibold text-mute"> (optional)</span>
-        )}
-      </label>
+      {label && (
+        <label htmlFor={id} className="mb-2 text-sm font-bold">
+          {label}
+          {optional && (
+            <span className="font-semibold text-mute"> (optional)</span>
+          )}
+        </label>
+      )}
       {children}
       {error ? (
         <p
