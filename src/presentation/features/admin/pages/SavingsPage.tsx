@@ -6,6 +6,7 @@ import type {
   AdminSavingsMember,
   AdminSavingsStatus,
 } from "@/domain/entities";
+import type { ContributionExtremes } from "@/domain/repositories";
 import { formatNaira, MONTHS, MONTHS_SHORT } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -57,6 +58,23 @@ export function AdminSavingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [pendingBankCount, setPendingBankCount] = useState(0);
+  const [extremes, setExtremes] = useState<ContributionExtremes | null>(null);
+
+  useEffect(() => {
+    if (!repos.admin.getContributionExtremes) return;
+    let live = true;
+    void repos.admin
+      .getContributionExtremes(Number(year))
+      .then((res) => {
+        if (live) setExtremes(res);
+      })
+      .catch(() => {
+        if (live) setExtremes(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [repos, year, attempt]);
 
   useEffect(() => {
     if (!repos.admin.listBankTransfers) return;
@@ -252,6 +270,38 @@ export function AdminSavingsPage() {
             tone={data?.summary.behind ? "warn" : undefined}
           />
         </div>
+
+        {(extremes?.minimum || extremes?.maximum) && (
+          <div className="grid gap-3.5 sm:grid-cols-2">
+            <Kpi
+              label={`Lowest member savings · ${year}`}
+              value={
+                extremes?.minimum
+                  ? formatNaira(extremes.minimum.amountKobo)
+                  : "—"
+              }
+              note={
+                extremes?.minimum?.memberName
+                  ? `${extremes.minimum.memberName}${extremes.minimum.memberId ? ` (${extremes.minimum.memberId})` : ""}`
+                  : "Lowest confirmed total for the year"
+              }
+            />
+            <Kpi
+              label={`Highest member savings · ${year}`}
+              value={
+                extremes?.maximum
+                  ? formatNaira(extremes.maximum.amountKobo)
+                  : "—"
+              }
+              note={
+                extremes?.maximum?.memberName
+                  ? `${extremes.maximum.memberName}${extremes.maximum.memberId ? ` (${extremes.maximum.memberId})` : ""}`
+                  : "Highest confirmed total for the year"
+              }
+              tone="good"
+            />
+          </div>
+        )}
 
         <Card className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

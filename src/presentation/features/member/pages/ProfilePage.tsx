@@ -30,11 +30,7 @@ import {
 import { paths } from "../../../routes/paths";
 import { BankSelect } from "../components/BankSelect";
 
-const CHANGE_OPTIONS: ChangeField[] = [
-  "Phone number",
-  "Email",
-  "Payout account",
-];
+const CHANGE_OPTIONS: ChangeField[] = ["Phone number", "Email"];
 
 function dob(iso: string): string {
   const d = new Date(iso);
@@ -93,15 +89,24 @@ export function ProfilePage() {
     };
   }, [reqField, banks.length, repos]);
 
+  const memberId = member?.id;
   useEffect(() => {
-    if (!member || member.payoutAccount || !repos.payout.getPayoutAccount) {
+    if (!member || !memberId || !repos.payout.getPayoutAccount) {
       return;
     }
     let cancelled = false;
     repos.payout
-      .getPayoutAccount(member.id)
+      .getPayoutAccount(memberId)
       .then((acct) => {
-        if (!cancelled && acct) {
+        if (cancelled || !acct) return;
+        const curr = member.payoutAccount;
+        const changed =
+          !curr ||
+          curr.bankCode !== acct.bankCode ||
+          curr.bankName !== acct.bankName ||
+          curr.accountNumber !== acct.accountNumber ||
+          curr.accountName !== acct.accountName;
+        if (changed) {
           updateMember({ ...member, payoutAccount: acct });
         }
       })
@@ -109,7 +114,9 @@ export function ProfilePage() {
     return () => {
       cancelled = true;
     };
-  }, [member, repos.payout, updateMember]);
+    // Fetch fresh payout account on mount/member change so admin-approved updates reflect immediately.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberId, repos.payout]);
 
   const [pwOpen, setPwOpen] = useState(false);
   const [pwCurrent, setPwCurrent] = useState("");
@@ -303,18 +310,10 @@ export function ProfilePage() {
           <TextField label="Phone number" value={member.phone} readOnly />
           <TextField label="Email" value={member.email} readOnly />
         </div>
-        <div className="-mt-2 flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[13px] font-semibold text-mute">
-            Phone number and email are changed by Iconic Wealth Hub to protect
-            your account.
-          </span>
-          <button
-            className="text-sm font-bold text-brand"
-            onClick={() => openRequest("Phone number")}
-          >
-            Request a change
-          </button>
-        </div>
+        <p className="-mt-2 text-[13px] font-semibold text-mute">
+          Phone number and email are changed by Iconic Wealth Hub to protect your
+          account. Contact support if you need to update them.
+        </p>
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <SelectField
             label="State of residence"
@@ -464,7 +463,7 @@ export function ProfilePage() {
 
       <Modal
         open={reqField !== null}
-        title="Request a change"
+        title={isPayoutReq ? "Request payout account change" : "Request a change"}
         onClose={() => setReqField(null)}
         footer={
           <>
@@ -489,12 +488,14 @@ export function ProfilePage() {
           For your security, these details are changed by Iconic Wealth Hub.
           We’ll confirm with you before updating them.
         </p>
-        <SelectField
-          label="What do you want to change?"
-          value={reqField ?? ""}
-          onChange={(e) => setReqField(e.target.value as ChangeField)}
-          options={CHANGE_OPTIONS}
-        />
+        {!isPayoutReq && (
+          <SelectField
+            label="What do you want to change?"
+            value={reqField ?? ""}
+            onChange={(e) => setReqField(e.target.value as ChangeField)}
+            options={CHANGE_OPTIONS}
+          />
+        )}
         {isPayoutReq ? (
           <>
             <BankSelect

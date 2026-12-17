@@ -83,6 +83,7 @@ import type {
   ActivityPageResult,
   ActivityQuery,
   AdminPaystackBalance,
+  AdminPayoutAccountChangeRequest,
   AdminRepository,
   AuthRepository,
   BankTransferApiStatus,
@@ -92,6 +93,8 @@ import type {
   BankTransferRecord,
   ChangeField,
   CompanyBankAccount,
+  ContributionExtremes,
+  ContributionExtremeEntry,
   ContributionIntent,
   CreatedAdminMember,
   ContributionRepository,
@@ -104,7 +107,12 @@ import type {
   NotificationListPage,
   NotificationQuery,
   PageMeta,
+  PayoutAccountChangeCounts,
+  PayoutAccountChangeListPage,
+  PayoutAccountChangeQuery,
+  PayoutAccountChangeStatus,
   PayoutAccountRepository,
+  PayoutAccountSummary,
   PayoutBatchCounts,
   PayoutBatchListPage,
   PayoutBatchPageMeta,
@@ -5750,6 +5758,290 @@ export class HttpAdminRepository implements AdminRepository {
     );
     return mapBankTransferRecord(unwrapData<unknown>(payload) ?? payload);
   }
+  async getContributionExtremes(year: number): Promise<ContributionExtremes> {
+    const payload = await this.http.get<unknown>(
+      `/admin/savings/contribution-extremes?year=${year}`,
+    );
+    return mapContributionExtremes(unwrapData<unknown>(payload) ?? payload, year);
+  }
+  async listPayoutAccountChangeRequests(
+    query: PayoutAccountChangeQuery = {},
+  ): Promise<PayoutAccountChangeListPage> {
+    const params = new URLSearchParams();
+    if (query.status && query.status !== "all") {
+      params.set("status", query.status);
+    }
+    if (query.search?.trim()) params.set("search", query.search.trim());
+    if (query.per_page) params.set("per_page", String(query.per_page));
+    if (query.page && query.page > 1) params.set("page", String(query.page));
+    const qs = params.toString();
+    const payload = await this.http.get<unknown>(
+      `/admin/payout-accounts/change-requests${qs ? `?${qs}` : ""}`,
+    );
+    return mapPayoutAccountChangeListPage(payload);
+  }
+  async approvePayoutAccountChangeRequest(
+    id: string,
+  ): Promise<AdminPayoutAccountChangeRequest> {
+    const payload = await this.http.post<unknown>(
+      `/admin/payout-accounts/change-requests/${encodeURIComponent(id)}/approve`,
+    );
+    return mapPayoutAccountChangeRequest(
+      unwrapData<unknown>(payload) ?? payload,
+    );
+  }
+  async rejectPayoutAccountChangeRequest(
+    id: string,
+    reason: string,
+  ): Promise<AdminPayoutAccountChangeRequest> {
+    const payload = await this.http.post<unknown>(
+      `/admin/payout-accounts/change-requests/${encodeURIComponent(id)}/reject`,
+      { reason: reason.trim() },
+    );
+    return mapPayoutAccountChangeRequest(
+      unwrapData<unknown>(payload) ?? payload,
+    );
+  }
+}
+
+function mapPayoutAccountSummary(
+  raw: unknown,
+): PayoutAccountSummary | null {
+  const r = asRecord(raw);
+  const bankName =
+    readString(r.bank_name, r.bankName, r.bank) ?? "";
+  const bankCode = readString(r.bank_code, r.bankCode);
+  const accountNumber =
+    readString(
+      r.account_number_masked,
+      r.accountNumberMasked,
+      r.account_number,
+      r.accountNumber,
+    ) ?? "";
+  const accountName =
+    readString(r.account_name, r.accountName) ?? "";
+  if (!bankName && !accountNumber && !accountName) return null;
+  return {
+    bankName: bankName || "Bank",
+    bankCode,
+    accountNumber,
+    accountName,
+  };
+}
+
+function normalizePayoutChangeStatus(
+  raw?: string | null,
+): PayoutAccountChangeStatus {
+  const s = (raw ?? "").toLowerCase().trim();
+  if (s === "approved" || s === "completed") return "approved";
+  if (s === "rejected" || s === "declined") return "rejected";
+  return "pending";
+}
+
+function mapPayoutAccountChangeRequest(
+  raw: unknown,
+): AdminPayoutAccountChangeRequest {
+  const root = asRecord(raw);
+  const r = asRecord(root.change_request ?? root.request ?? root);
+  const memberObj = asRecord(r.member ?? r.user ?? root.member ?? root.user);
+  const firstName = readString(memberObj.first_name, memberObj.firstName) ?? "";
+  const lastName = readString(memberObj.last_name, memberObj.lastName) ?? "";
+  const memberName =
+    readString(
+      r.member_name,
+      r.memberName,
+      memberObj.full_name,
+      memberObj.name,
+    ) ??
+    (`${firstName} ${lastName}`.trim() ||
+      readString(memberObj.email) ||
+      "Member");
+  const memberId =
+    readString(memberObj.id, r.user_id, r.member_uuid) ?? "";
+  const memberCode =
+    readString(
+      r.member_code,
+      memberObj.member_id,
+      memberObj.memberId,
+      r.member_id,
+    ) ?? memberId;
+
+  const currentAccount = mapPayoutAccountSummary(
+    r.current_account ??
+      r.old_account ??
+      r.previous_account ??
+      r.existing_account ??
+      memberObj.payout_account,
+  );
+  const requestedAccount =
+    mapPayoutAccountSummary(
+      r.requested_account ??
+        r.new_account ??
+        r.payout_account ??
+        {
+          bank_name: r.bank_name ?? r.new_bank_name,
+          bank_code: r.bank_code ?? r.new_bank_code,
+          account_number: r.account_number ?? r.new_account_number,
+          account_number_masked: r.account_number_masked,
+          account_name: r.account_name ?? r.new_account_name,
+        },
+    ) ?? {
+      bankName: readString(r.bank_name, r.new_bank_name) ?? "Bank",
+      bankCode: readString(r.bank_code, r.new_bank_code),
+      accountNumber:
+        readString(r.account_number, r.new_account_number) ?? "",
+      accountName:
+        readString(r.account_name, r.new_account_name) ?? "",
+    };
+
+  const reviewerObj = asRecord(r.reviewed_by ?? r.approved_by ?? r.rejected_by);
+
+  return {
+    id: readString(r.id, root.id) ?? "",
+    memberId,
+    memberCode,
+    memberName,
+    memberEmail: readString(memberObj.email, r.member_email),
+    currentAccount,
+    requestedAccount,
+    reason: readString(r.reason, r.change_reason) ?? "",
+    status: normalizePayoutChangeStatus(readString(r.status, root.status)),
+    statusLabel: readString(r.status_label, r.statusLabel),
+    rejectionReason:
+      readString(r.rejection_reason, r.decision_reason, r.admin_reason) ?? null,
+    createdAt:
+      readString(r.created_at, r.requested_at) ?? new Date().toISOString(),
+    reviewedAt:
+      readString(r.reviewed_at, r.approved_at, r.rejected_at) ?? null,
+    reviewedBy:
+      readString(
+        r.reviewed_by_name,
+        reviewerObj.full_name,
+        reviewerObj.name,
+        typeof r.reviewed_by === "string" ? r.reviewed_by : undefined,
+      ) ?? null,
+  };
+}
+
+function mapPayoutAccountChangeListPage(
+  payload: unknown,
+): PayoutAccountChangeListPage {
+  const root = asRecord(payload);
+  const unwrapped = unwrapData<unknown>(payload);
+  const dataObj = asRecord(unwrapped);
+  const rawList = Array.isArray(unwrapped)
+    ? unwrapped
+    : Array.isArray(dataObj.items)
+      ? dataObj.items
+      : Array.isArray(dataObj.data)
+        ? dataObj.data
+        : Array.isArray(dataObj.requests)
+          ? dataObj.requests
+          : [];
+  const data = rawList.map(mapPayoutAccountChangeRequest);
+  const metaRaw = asRecord(root.meta ?? dataObj.meta);
+  const countsRaw = asRecord(metaRaw.counts);
+  const hasCounts = Object.keys(countsRaw).length > 0;
+  const counts: Partial<PayoutAccountChangeCounts> | undefined = hasCounts
+    ? {
+        all: Number(countsRaw.all ?? countsRaw.total ?? data.length),
+        pending: Number(countsRaw.pending ?? 0),
+        approved: Number(countsRaw.approved ?? 0),
+        rejected: Number(countsRaw.rejected ?? countsRaw.declined ?? 0),
+      }
+    : undefined;
+  return {
+    data,
+    meta: {
+      current_page: Number(metaRaw.current_page ?? 1),
+      per_page: Number(metaRaw.per_page ?? (data.length || 15)),
+      last_page: Number(metaRaw.last_page ?? 1),
+      total: Number(metaRaw.total ?? data.length),
+      counts,
+    },
+  };
+}
+
+function mapExtremeEntry(
+  raw: unknown,
+  fallbackAmount?: unknown,
+): ContributionExtremeEntry | null {
+  if (typeof raw === "number" || typeof raw === "string") {
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return null;
+    return { amountKobo: naira(num) };
+  }
+  const r = asRecord(raw);
+  const amountRaw =
+    r.amount ??
+    r.total_saved ??
+    r.total_contributions ??
+    r.total ??
+    r.saved ??
+    r.value ??
+    fallbackAmount;
+  if (amountRaw === undefined || amountRaw === null || amountRaw === "") {
+    return null;
+  }
+  const amountNum = Number(amountRaw);
+  if (!Number.isFinite(amountNum)) return null;
+  const memberObj = asRecord(r.member ?? r.user);
+  const memberName = readString(
+    r.member_name,
+    r.memberName,
+    r.full_name,
+    r.name,
+    memberObj.full_name,
+    memberObj.name,
+  );
+  const memberId = readString(
+    r.member_code,
+    r.member_id,
+    r.memberId,
+    memberObj.member_id,
+    memberObj.member_code,
+    memberObj.id,
+  );
+  return {
+    amountKobo: naira(amountNum),
+    memberId,
+    memberName,
+  };
+}
+
+function mapContributionExtremes(
+  raw: unknown,
+  fallbackYear: number,
+): ContributionExtremes {
+  const r = asRecord(raw);
+  const year = readNumber(r.year) ?? fallbackYear;
+  const minRaw =
+    r.minimum ??
+    r.lowest ??
+    r.min ??
+    r.minimum_savings ??
+    r.lowest_savings ??
+    r.min_contribution ??
+    r.minimum_contribution;
+  const maxRaw =
+    r.maximum ??
+    r.highest ??
+    r.max ??
+    r.maximum_savings ??
+    r.highest_savings ??
+    r.max_contribution ??
+    r.maximum_contribution;
+  return {
+    year,
+    minimum: mapExtremeEntry(
+      minRaw,
+      r.min_amount ?? r.minimum_amount ?? r.lowest_amount,
+    ),
+    maximum: mapExtremeEntry(
+      maxRaw,
+      r.max_amount ?? r.maximum_amount ?? r.highest_amount,
+    ),
+  };
 }
 
 const WITHDRAWAL_STATUS_LABELS: Record<AdminWalletWithdrawalStatus, string> = {

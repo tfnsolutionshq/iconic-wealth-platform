@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import {
   Ban,
   Check,
@@ -209,6 +209,36 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [roles, setRoles] = useState<AdminRoleDefinition[]>([]);
   const [rolesLoading, setRolesLoading] = useState(true);
+  const [tabDirty, setTabDirty] = useState(false);
+  const [pendingTab, setPendingTab] = useState<Tab | null>(null);
+  const saveCurrentTabRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  const handleDirtyState = useCallback(
+    (dirty: boolean, saveFn: (() => Promise<boolean>) | null) => {
+      setTabDirty(dirty);
+      saveCurrentTabRef.current = saveFn;
+    },
+    [],
+  );
+
+  const requestTabChange = (nextTab: Tab) => {
+    if (nextTab === tab) return;
+    if (tabDirty) {
+      setPendingTab(nextTab);
+      return;
+    }
+    setTab(nextTab);
+  };
+
+  useEffect(() => {
+    if (!tabDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [tabDirty]);
 
   useEffect(() => {
     if (!sup && tab === "ruleRequests") setTab("roles");
@@ -256,7 +286,7 @@ export function SettingsPage() {
         <Chips<Tab>
           variant="underline"
           value={tab}
-          onChange={setTab}
+          onChange={requestTabChange}
           options={[
             { value: "roles", label: "Roles and permissions" },
             { value: "platform", label: "Platform settings" },
@@ -405,9 +435,20 @@ export function SettingsPage() {
         )}
 
         {tab === "platform" && (
-          <PlatformTab sup={sup} busy={busy} setBusy={setBusy} toast={toast} />
+          <PlatformTab
+            sup={sup}
+            busy={busy}
+            setBusy={setBusy}
+            toast={toast}
+            onDirtyChange={handleDirtyState}
+          />
         )}
-        {tab === "bank" && <CompanyBankAccountTab toast={toast} />}
+        {tab === "bank" && (
+          <CompanyBankAccountTab
+            toast={toast}
+            onDirtyChange={handleDirtyState}
+          />
+        )}
         {tab === "admins" && <AdminsTab sup={sup} self={actor} toast={toast} />}
         {tab === "notifications" && (
           <NotificationsTab sup={sup} toast={toast} />
@@ -416,11 +457,73 @@ export function SettingsPage() {
           <RuleChangeRequestsTab toast={toast} />
         )}
       </div>
+
+      <Modal
+        open={pendingTab !== null}
+        title="Unsaved changes"
+        onClose={() => setPendingTab(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setPendingTab(null)}>
+              Stay here
+            </Button>
+            <Button
+              variant="outline"
+              className="text-fail"
+              onClick={() => {
+                const target = pendingTab;
+                setTabDirty(false);
+                saveCurrentTabRef.current = null;
+                setPendingTab(null);
+                if (target) setTab(target);
+              }}
+            >
+              Discard changes
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={async () => {
+                const target = pendingTab;
+                const saveFn = saveCurrentTabRef.current;
+                if (!saveFn) {
+                  setTabDirty(false);
+                  setPendingTab(null);
+                  if (target) setTab(target);
+                  return;
+                }
+                const ok = await saveFn();
+                if (ok) {
+                  setTabDirty(false);
+                  saveCurrentTabRef.current = null;
+                  setPendingTab(null);
+                  if (target) setTab(target);
+                }
+              }}
+            >
+              {busy ? "Saving…" : "Save changes"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm font-semibold text-mute">
+          You have unsaved changes on this tab. Would you like to save them
+          before switching?
+        </p>
+      </Modal>
     </>
   );
 }
 
-function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
+function CompanyBankAccountTab({
+  toast,
+  onDirtyChange,
+}: {
+  toast: (m: string) => void;
+  onDirtyChange?: (
+    dirty: boolean,
+    saveFn: (() => Promise<boolean>) | null,
+  ) => void;
+}) {
   const { repos } = useServices();
   const [saved, setSaved] = useState<CompanyBankAccount | null>(null);
   const [bankName, setBankName] = useState("");
@@ -498,11 +601,16 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
     acctDigits !== (saved?.accountNumber ?? "") ||
     accountName.trim() !== (saved?.accountName ?? "");
 
-  const save = async () => {
-    if (!isValid || saving) return;
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!isValid || saving) {
+      if (!isValid) {
+        toast("Please enter a valid bank name, 10-digit account number, and account name.");
+      }
+      return false;
+    }
     if (!repos.admin.saveCompanyBankAccount) {
       toast("Please refresh the page to load the updated bank account service.");
-      return;
+      return false;
     }
     setSaving(true);
     try {
@@ -516,16 +624,31 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
       setAccountNumber(updated.accountNumber);
       setAccountName(updated.accountName);
       toast("Company bank account saved.");
+      return true;
     } catch (e: unknown) {
       toast(
         e instanceof Error && e.message
           ? e.message
           : "Could not save company bank account.",
       );
+      return false;
     } finally {
       setSaving(false);
     }
-  };
+  }, [
+    isValid,
+    saving,
+    repos.admin,
+    bankName,
+    acctDigits,
+    accountName,
+    toast,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(!loading && isDirty, isDirty ? save : null);
+    return () => onDirtyChange?.(false, null);
+  }, [loading, isDirty, save, onDirtyChange]);
 
   if (loading) {
     return <LoadingScreen label="Loading company bank account…" />;
@@ -559,7 +682,8 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
             </p>
           </div>
           <Pill tone="info">
-            {Object.values(channels).filter(Boolean).length} of 3 enabled
+            {[channels.Online, channels["Bank Account"]].filter(Boolean).length}{" "}
+            of 2 active
           </Pill>
         </div>
 
@@ -570,25 +694,30 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
               title: "Online (Paystack)",
               desc: "Card, bank, or USSD payments via Paystack.",
               icon: <CreditCard size={18} />,
+              comingSoon: false,
             },
             {
               key: "Bank Account" as const,
               title: "Bank transfer",
               desc: "Direct transfer to the company bank account using a narration code.",
               icon: <Landmark size={18} />,
+              comingSoon: false,
             },
             {
               key: "Wallet" as const,
               title: "Wallet",
               desc: "Allow members to contribute directly from their wallet balance.",
               icon: <Wallet size={18} />,
+              comingSoon: true,
             },
-          ].map(({ key, title, desc, icon }) => {
-            const on = channels[key];
+          ].map(({ key, title, desc, icon, comingSoon }) => {
+            const on = comingSoon ? false : channels[key];
             return (
               <div
                 key={key}
-                className="flex items-start justify-between gap-3 rounded-2xl border border-line bg-soft/40 p-4"
+                className={`flex items-start justify-between gap-3 rounded-2xl border border-line p-4 ${
+                  comingSoon ? "bg-soft/60 opacity-75" : "bg-soft/40"
+                }`}
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <span
@@ -600,8 +729,11 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
                   >
                     {icon}
                   </span>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <b className="text-sm font-extrabold text-ink">{title}</b>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <b className="text-sm font-extrabold text-ink">{title}</b>
+                      {comingSoon && <Pill tone="mute">Coming soon</Pill>}
+                    </div>
                     <span className="text-xs leading-snug font-semibold text-mute">
                       {desc}
                     </span>
@@ -609,6 +741,7 @@ function CompanyBankAccountTab({ toast }: { toast: (m: string) => void }) {
                 </div>
                 <Switch
                   checked={on}
+                  disabled={comingSoon}
                   onChange={(e) => toggleChannel(key, e.target.checked)}
                   aria-label={`Toggle ${title}`}
                 />
@@ -731,11 +864,16 @@ function PlatformTab({
   busy,
   setBusy,
   toast,
+  onDirtyChange,
 }: {
   sup: boolean;
   busy: boolean;
   setBusy: (b: boolean) => void;
   toast: (m: string) => void;
+  onDirtyChange?: (
+    dirty: boolean,
+    saveFn: (() => Promise<boolean>) | null,
+  ) => void;
 }) {
   const { repos } = useServices();
   const [year, setYear] = useState("2027");
@@ -748,6 +886,17 @@ function PlatformTab({
   const [interestDaysPerYear, setInterestDaysPerYear] = useState("");
   const [payout, setPayout] = useState("2027-12-14");
   const [charge, setCharge] = useState("");
+  const [baseline, setBaseline] = useState<{
+    year: number;
+    minimum: string;
+    cutoff: string;
+    lockDay: string;
+    interestDefaultLimit: string;
+    interestLastMonth: string;
+    interestDaysPerMonth: string;
+    interestDaysPerYear: string;
+    payout: string;
+  } | null>(null);
   const [ruleOpen, setRuleOpen] = useState(false);
   const [rule, setRule] = useState<SavingsRuleCode>(RULE_OPTIONS[0].value);
   const [proposal, setProposal] = useState("");
@@ -772,32 +921,47 @@ function PlatformTab({
       .then((s) => {
         if (!live) return;
         const y = Number(year);
-        setMinimum(String(Math.round((s.minimumByYear[y] ?? 0) / 100)));
-        setCutoff(String(s.cutoffMonth));
-        setLockDay(String(s.lockDayByYear?.[y] ?? 5));
+        const minStr = String(Math.round((s.minimumByYear[y] ?? 0) / 100));
+        const cutoffStr = String(s.cutoffMonth);
+        const lockDayStr = String(s.lockDayByYear?.[y] ?? 5);
         const rules = s.interestRulesByYear?.[y];
-        setInterestDefaultLimit(
+        const limitStr =
           rules?.defaultLimit !== null && rules?.defaultLimit !== undefined
             ? String(rules.defaultLimit)
-            : "",
-        );
-        setInterestLastMonth(
+            : "";
+        const lastMonthStr =
           rules?.lastMonth !== null && rules?.lastMonth !== undefined
             ? String(rules.lastMonth)
-            : "",
-        );
-        setInterestDaysPerMonth(
+            : "";
+        const dpmStr =
           rules?.daysPerMonth !== null && rules?.daysPerMonth !== undefined
             ? String(rules.daysPerMonth)
-            : "",
-        );
-        setInterestDaysPerYear(
+            : "";
+        const dpyStr =
           rules?.daysPerYear !== null && rules?.daysPerYear !== undefined
             ? String(rules.daysPerYear)
-            : "",
-        );
-        setPayout(s.payoutDates[y] ?? `${year}-12-14`);
+            : "";
+        const payoutStr = s.payoutDates[y] ?? `${year}-12-14`;
+        setMinimum(minStr);
+        setCutoff(cutoffStr);
+        setLockDay(lockDayStr);
+        setInterestDefaultLimit(limitStr);
+        setInterestLastMonth(lastMonthStr);
+        setInterestDaysPerMonth(dpmStr);
+        setInterestDaysPerYear(dpyStr);
+        setPayout(payoutStr);
         setCharge(formatNaira(s.platformCharge));
+        setBaseline({
+          year: y,
+          minimum: minStr,
+          cutoff: cutoffStr,
+          lockDay: lockDayStr,
+          interestDefaultLimit: limitStr,
+          interestLastMonth: lastMonthStr,
+          interestDaysPerMonth: dpmStr,
+          interestDaysPerYear: dpyStr,
+          payout: payoutStr,
+        });
       })
       .catch((e: unknown) => {
         if (live) setLoadError((e as Error).message);
@@ -810,58 +974,76 @@ function PlatformTab({
     };
   }, [repos, year]);
 
-  const save = async () => {
+  const isDirty = Boolean(
+    sup &&
+      baseline &&
+      baseline.year === Number(year) &&
+      (baseline.minimum !== minimum ||
+        baseline.cutoff !== cutoff ||
+        baseline.lockDay !== lockDay ||
+        baseline.interestDefaultLimit !== interestDefaultLimit ||
+        baseline.interestLastMonth !== interestLastMonth ||
+        baseline.interestDaysPerMonth !== interestDaysPerMonth ||
+        baseline.interestDaysPerYear !== interestDaysPerYear ||
+        baseline.payout !== payout),
+  );
+
+  const save = useCallback(async (): Promise<boolean> => {
     const y = Number(year);
     const min = Number(minimum.replace(/\D/g, ""));
     const parsedLockDay = Number(lockDay.replace(/\D/g, ""));
-    const parsedDefaultLimit = interestDefaultLimit.trim()
-      ? Number(interestDefaultLimit.replace(/\D/g, ""))
-      : undefined;
-    const parsedLastMonth = interestLastMonth.trim()
-      ? Number(interestLastMonth.replace(/\D/g, ""))
-      : undefined;
-    const parsedDaysPerMonth = interestDaysPerMonth.trim()
-      ? Number(interestDaysPerMonth.replace(/\D/g, ""))
-      : undefined;
-    const parsedDaysPerYear = interestDaysPerYear.trim()
-      ? Number(interestDaysPerYear.replace(/\D/g, ""))
-      : undefined;
+    const parsedDefaultLimit =
+      interestDefaultLimit.trim() !== ""
+        ? Number(interestDefaultLimit.replace(/\D/g, ""))
+        : undefined;
+    const parsedLastMonth =
+      interestLastMonth.trim() !== ""
+        ? Number(interestLastMonth.replace(/\D/g, ""))
+        : undefined;
+    const parsedDaysPerMonth =
+      interestDaysPerMonth.trim() !== ""
+        ? Number(interestDaysPerMonth.replace(/\D/g, ""))
+        : undefined;
+    const parsedDaysPerYear =
+      interestDaysPerYear.trim() !== ""
+        ? Number(interestDaysPerYear.replace(/\D/g, ""))
+        : undefined;
 
     if (!min || min < 1000) {
       toast("Minimum must be at least ₦1,000.");
-      return;
+      return false;
     }
     if (!parsedLockDay || parsedLockDay < 1 || parsedLockDay > 28) {
       toast("Savings lock day must be a day of the month between 1 and 28.");
-      return;
+      return false;
     }
     if (
       parsedDefaultLimit !== undefined &&
-      (parsedDefaultLimit < 1 || parsedDefaultLimit > 12)
+      (parsedDefaultLimit < 0 || parsedDefaultLimit > 12)
     ) {
-      toast("Interest default limit must be between 1 and 12 months.");
-      return;
+      toast("Interest default limit must be between 0 and 12 months.");
+      return false;
     }
     if (
       parsedDaysPerMonth !== undefined &&
       (parsedDaysPerMonth < 1 || parsedDaysPerMonth > 31)
     ) {
       toast("Interest days per month must be between 1 and 31.");
-      return;
+      return false;
     }
     if (
       parsedDaysPerYear !== undefined &&
       (parsedDaysPerYear < 1 || parsedDaysPerYear > 366)
     ) {
       toast("Interest days per year must be between 1 and 366.");
-      return;
+      return false;
     }
     if (
       !/^\d{4}-12-(0[1-9]|1[0-4])$/.test(payout) ||
       !payout.startsWith(`${year}-12`)
     ) {
       toast(`Choose a date in December ${y}, on or before the 14th.`);
-      return;
+      return false;
     }
     setBusy(true);
     try {
@@ -900,7 +1082,7 @@ function PlatformTab({
         changes.push(`payout date → ${payout}`);
       if (!changes.length) {
         toast("No changes to save.");
-        return;
+        return true;
       }
       const chargeNaira = Number(charge.replace(/\D/g, "")) || 0;
       await repos.settings.save({
@@ -915,13 +1097,45 @@ function PlatformTab({
         interestDaysPerMonth: parsedDaysPerMonth,
         interestDaysPerYear: parsedDaysPerYear,
       });
+      setBaseline({
+        year: y,
+        minimum,
+        cutoff,
+        lockDay,
+        interestDefaultLimit,
+        interestLastMonth,
+        interestDaysPerMonth,
+        interestDaysPerYear,
+        payout,
+      });
       toast("Platform settings saved.");
+      return true;
     } catch (e) {
       toast((e as Error).message);
+      return false;
     } finally {
       setBusy(false);
     }
-  };
+  }, [
+    year,
+    minimum,
+    lockDay,
+    interestDefaultLimit,
+    interestLastMonth,
+    interestDaysPerMonth,
+    interestDaysPerYear,
+    payout,
+    cutoff,
+    charge,
+    repos.settings,
+    setBusy,
+    toast,
+  ]);
+
+  useEffect(() => {
+    onDirtyChange?.(!loading && isDirty, isDirty ? save : null);
+    return () => onDirtyChange?.(false, null);
+  }, [loading, isDirty, save, onDirtyChange]);
 
   const requestRule = async () => {
     if (busy || !valueIsValid || !why.trim()) return;
@@ -951,120 +1165,136 @@ function PlatformTab({
       <Banner tone="fail">Could not load platform settings: {loadError}</Banner>
     );
 
+  const dpmVal = Number(interestDaysPerMonth) || 30;
+  const dpyVal = Number(interestDaysPerYear) || 365;
+  const lastMonthNum = Number(interestLastMonth) || 10;
+  const examplePayment = 25_000;
+  const exampleMonthsHeld = Math.max(1, lastMonthNum - 1);
+  const exampleAnnualRatePct = 3;
+  const exampleInterest =
+    (examplePayment *
+      exampleMonthsHeld *
+      (exampleAnnualRatePct / 100) *
+      dpmVal) /
+    dpyVal;
+
   return (
-    <div className="grid gap-3.5 lg:grid-cols-2 lg:items-start">
-      <Card className="flex min-w-0 flex-1 flex-col gap-4">
-        <div className="flex items-center gap-2">
-          <h2 className="text-base font-extrabold">Platform settings</h2>
-          <Select
-            aria-label="Settings year"
-            className="ml-auto w-auto min-w-28"
-            value={year}
-            onChange={(e) => setYear(e.target.value)}
-            options={["2026", "2027"]}
-          />
-        </div>
-        <TextField
-          label={`Minimum per payment (₦)`}
-          inputMode="numeric"
-          value={minimum}
-          disabled={!sup}
-          hint="Applies to months that have not started"
-          onChange={(e) => setMinimum(e.target.value)}
-        />
-        <SelectField
-          label="Mid-year joining cut-off"
-          value={cutoff}
-          disabled={!sup}
-          hint="Approved after this month → savings start next January"
-          options={MONTHS.slice(0, 12).map((m, i) => ({
-            value: String(i),
-            label: m,
-          }))}
-          onChange={(e) => setCutoff(e.target.value)}
-        />
-        <TextField
-          label="Savings lock day"
-          inputMode="numeric"
-          placeholder="e.g. 5"
-          maxLength={2}
-          value={lockDay}
-          disabled={!sup}
-          hint={
-            Number(lockDay) >= 1 && Number(lockDay) <= 28
-              ? `Each month closes at the end of the ${ordinalDay(Number(lockDay))} of the next month`
-              : "Enter a day of the month (1–28), e.g. 3, 5, or 6"
-          }
-          error={
-            lockDay.length > 0 &&
-            (Number(lockDay) < 1 || Number(lockDay) > 28)
-              ? "Enter a valid day between 1 and 28."
-              : undefined
-          }
-          onChange={(e) =>
-            setLockDay(e.target.value.replace(/\D/g, "").slice(0, 2))
-          }
-        />
-        <TextField
-          label="Payout date"
-          type="date"
-          value={payout}
-          disabled={!sup}
-          hint={`On or before 14 Dec ${year}; members are notified`}
-          onChange={(e) => setPayout(e.target.value)}
-        />
-        <TextField
-          label="Platform charge (online payments)"
-          value={charge}
-          readOnly
-          hint="Fixed by policy; request a rule change to revisit it"
-        />
-        <div className="flex flex-col gap-3 rounded-2xl border border-line bg-soft/40 p-4">
-          <div className="flex flex-col gap-0.5">
-            <b className="text-sm font-extrabold text-ink">
-              Interest eligibility &amp; formula
-            </b>
-            <span className="text-xs font-semibold text-mute">
-              Optional rules for year-end interest eligibility and day-count
-              calculation.
-            </span>
+    <div className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr] lg:items-start">
+      <div className="flex min-w-0 flex-col gap-6">
+        <Card className="flex flex-col gap-5">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-extrabold">Cycle &amp; payment rules</h2>
+            <Select
+              aria-label="Settings year"
+              className="ml-auto w-auto min-w-28"
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              options={["2026", "2027"]}
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              label="Minimum per payment (₦)"
+              inputMode="numeric"
+              value={minimum}
+              disabled={!sup}
+              hint="Applies to months that have not started"
+              onChange={(e) => setMinimum(e.target.value)}
+            />
+            <SelectField
+              label="Mid-year joining cut-off"
+              value={cutoff}
+              disabled={!sup}
+              hint="Approved after this month → savings start next January"
+              options={MONTHS.slice(0, 12).map((m, i) => ({
+                value: String(i),
+                label: m,
+              }))}
+              onChange={(e) => setCutoff(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              label="Savings lock day"
+              inputMode="numeric"
+              placeholder="e.g. 5"
+              maxLength={2}
+              value={lockDay}
+              disabled={!sup}
+              hint={
+                Number(lockDay) >= 1 && Number(lockDay) <= 28
+                  ? `Closes end of the ${ordinalDay(Number(lockDay))} of the next month`
+                  : "Enter a day of the month (1–28)"
+              }
+              error={
+                lockDay.length > 0 &&
+                (Number(lockDay) < 1 || Number(lockDay) > 28)
+                  ? "Enter a valid day between 1 and 28."
+                  : undefined
+              }
+              onChange={(e) =>
+                setLockDay(e.target.value.replace(/\D/g, "").slice(0, 2))
+              }
+            />
+            <TextField
+              label="Payout date"
+              type="date"
+              value={payout}
+              disabled={!sup}
+              hint={`On or before 14 Dec ${year}; members are notified`}
+              onChange={(e) => setPayout(e.target.value)}
+            />
           </div>
           <TextField
-            label="Interest default limit (missed months)"
-            inputMode="numeric"
-            placeholder="e.g. 2"
-            maxLength={2}
-            value={interestDefaultLimit}
-            disabled={!sup}
-            hint="Members who default for this many months are marked ineligible for interest (optional)"
-            error={
-              interestDefaultLimit.length > 0 &&
-              (Number(interestDefaultLimit) < 1 ||
-                Number(interestDefaultLimit) > 12)
-                ? "Enter a value between 1 and 12 months."
-                : undefined
-            }
-            onChange={(e) =>
-              setInterestDefaultLimit(
-                e.target.value.replace(/\D/g, "").slice(0, 2),
-              )
-            }
+            label="Platform charge (online payments)"
+            value={charge}
+            readOnly
+            hint="Fixed by policy; request a rule change to revisit it"
           />
-          <SelectField
-            label="Interest last month"
-            value={interestLastMonth}
-            disabled={!sup}
-            hint="Last month included in interest calculation (optional, e.g. October = 10)"
-            options={[
-              { value: "", label: "Use system default" },
-              ...MONTHS.slice(0, 12).map((m, i) => ({
-                value: String(i + 1),
-                label: `${m} (${i + 1})`,
-              })),
-            ]}
-            onChange={(e) => setInterestLastMonth(e.target.value)}
-          />
-          <div className="grid gap-3 sm:grid-cols-2">
+        </Card>
+
+        <Card className="flex flex-col gap-5">
+          <h2 className="text-base font-extrabold text-ink">
+            Interest eligibility &amp; formula
+          </h2>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <TextField
+              label="Interest default limit (missed months)"
+              inputMode="numeric"
+              placeholder="e.g. 2"
+              maxLength={2}
+              value={interestDefaultLimit}
+              disabled={!sup}
+              hint="0 or higher; members who miss this many months are ineligible"
+              error={
+                interestDefaultLimit.length > 0 &&
+                (Number(interestDefaultLimit) < 0 ||
+                  Number(interestDefaultLimit) > 12)
+                  ? "Enter a value between 0 and 12 months."
+                  : undefined
+              }
+              onChange={(e) =>
+                setInterestDefaultLimit(
+                  e.target.value.replace(/\D/g, "").slice(0, 2),
+                )
+              }
+            />
+            <SelectField
+              label="Interest last month"
+              value={interestLastMonth}
+              disabled={!sup}
+              hint="Last month included in interest accrual (e.g. October = 10)"
+              options={[
+                { value: "", label: "Use system default" },
+                ...MONTHS.slice(0, 12).map((m, i) => ({
+                  value: String(i + 1),
+                  label: `${m} (${i + 1})`,
+                })),
+              ]}
+              onChange={(e) => setInterestLastMonth(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-5 sm:grid-cols-2">
             <TextField
               label="Days per month"
               inputMode="numeric"
@@ -1108,20 +1338,55 @@ function PlatformTab({
               }
             />
           </div>
-        </div>
-        {!sup && (
-          <Banner tone="neutral">
-            Only a Super Admin can edit these settings.
-          </Banner>
-        )}
-        {sup && (
-          <div>
-            <Button size="md" disabled={busy} onClick={save}>
-              Save changes
-            </Button>
+
+          <div className="flex flex-col gap-2 rounded-2xl border border-brand/20 bg-brand-tint/35 p-4 text-xs">
+            <span className="font-extrabold uppercase tracking-wider text-brand-dark">
+              Interest formula
+            </span>
+            <code className="font-mono text-[13px] font-bold text-ink">
+              Interest = Σ (payment × months held) × annual rate × {dpmVal} ÷{" "}
+              {dpyVal}
+            </code>
+            <p className="leading-relaxed font-semibold text-mute">
+              <b className="text-ink">Example:</b> A ₦
+              {examplePayment.toLocaleString("en-NG")} payment made in January
+              (held for {exampleMonthsHeld} month
+              {exampleMonthsHeld === 1 ? "" : "s"} up to{" "}
+              {MONTHS[lastMonthNum - 1] ?? "October"}) at {exampleAnnualRatePct}%
+              annual rate:{" "}
+              <b className="text-ink">
+                ₦{examplePayment.toLocaleString("en-NG")} × {exampleMonthsHeld}{" "}
+                × {exampleAnnualRatePct}% × {dpmVal} ÷ {dpyVal} = ₦
+                {exampleInterest.toLocaleString("en-NG", {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </b>
+              .
+            </p>
           </div>
-        )}
-      </Card>
+
+          {!sup && (
+            <Banner tone="neutral">
+              Only a Super Admin can edit these settings.
+            </Banner>
+          )}
+          {sup && (
+            <div className="flex items-center justify-between gap-3 pt-1">
+              {isDirty ? (
+                <span className="text-xs font-bold text-pending">
+                  You have unsaved changes.
+                </span>
+              ) : (
+                <span />
+              )}
+              <Button size="md" disabled={busy} onClick={() => void save()}>
+                {busy ? "Saving…" : "Save changes"}
+              </Button>
+            </div>
+          )}
+        </Card>
+      </div>
       <Card className="flex w-full flex-col gap-1 lg:sticky lg:top-6">
         <h2 className="mb-1.5 text-base font-extrabold">How savings work</h2>
         {(() => {
@@ -1160,8 +1425,10 @@ function PlatformTab({
             ],
             [
               "Missed month",
-              interestDefaultLimit.trim()
-                ? `Ineligible for interest after ${interestDefaultLimit} missed month${Number(interestDefaultLimit) === 1 ? "" : "s"}; exceptions need Super Admin approval`
+              interestDefaultLimit.trim() !== ""
+                ? Number(interestDefaultLimit) === 0
+                  ? "Ineligible for interest if any month is missed (0 allowed); exceptions need Super Admin approval"
+                  : `Ineligible for interest after ${interestDefaultLimit} missed month${Number(interestDefaultLimit) === 1 ? "" : "s"}; exceptions need Super Admin approval`
                 : "Interest affected by default; exceptions need Super Admin approval",
             ],
             [

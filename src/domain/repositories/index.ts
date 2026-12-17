@@ -865,6 +865,63 @@ export interface AdminPaystackBalance {
   checkedAt?: string | null;
 }
 
+export interface ContributionExtremeEntry {
+  amountKobo: Kobo;
+  memberId?: string;
+  memberName?: string;
+}
+
+export interface ContributionExtremes {
+  year: number;
+  minimum: ContributionExtremeEntry | null;
+  maximum: ContributionExtremeEntry | null;
+}
+
+export type PayoutAccountChangeStatus = "pending" | "approved" | "rejected";
+
+export interface PayoutAccountSummary {
+  bankName: string;
+  bankCode?: string;
+  accountNumber: string;
+  accountName: string;
+}
+
+export interface AdminPayoutAccountChangeRequest {
+  id: string;
+  memberId: string;
+  memberCode: string;
+  memberName: string;
+  memberEmail?: string;
+  currentAccount: PayoutAccountSummary | null;
+  requestedAccount: PayoutAccountSummary;
+  reason: string;
+  status: PayoutAccountChangeStatus;
+  statusLabel?: string;
+  rejectionReason?: string | null;
+  createdAt: string;
+  reviewedAt?: string | null;
+  reviewedBy?: string | null;
+}
+
+export interface PayoutAccountChangeQuery {
+  status?: PayoutAccountChangeStatus | "all";
+  search?: string;
+  per_page?: number;
+  page?: number;
+}
+
+export interface PayoutAccountChangeCounts {
+  all: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+}
+
+export interface PayoutAccountChangeListPage {
+  data: AdminPayoutAccountChangeRequest[];
+  meta: PageMeta & { counts?: Partial<PayoutAccountChangeCounts> };
+}
+
 export interface AdminRepository {
   dashboard(year: number): Promise<{
     year: number;
@@ -1202,6 +1259,21 @@ export interface AdminRepository {
   approveBankTransfer?(id: string): Promise<BankTransferRecord>;
   /** `POST /admin/bank-transfers/{id}/reject` — declines a bank transfer with a reason. */
   rejectBankTransfer?(id: string, reason: string): Promise<BankTransferRecord>;
+  /** `GET /admin/savings/contribution-extremes?year=` — lowest & highest member savings for a year. */
+  getContributionExtremes?(year: number): Promise<ContributionExtremes>;
+  /** `GET /admin/payout-accounts/change-requests` — member payout account change requests. */
+  listPayoutAccountChangeRequests?(
+    query?: PayoutAccountChangeQuery,
+  ): Promise<PayoutAccountChangeListPage>;
+  /** `POST /admin/payout-accounts/change-requests/{id}/approve` */
+  approvePayoutAccountChangeRequest?(
+    id: string,
+  ): Promise<AdminPayoutAccountChangeRequest>;
+  /** `POST /admin/payout-accounts/change-requests/{id}/reject` */
+  rejectPayoutAccountChangeRequest?(
+    id: string,
+    reason: string,
+  ): Promise<AdminPayoutAccountChangeRequest>;
   currentAdmin(role: AdminRole): Promise<AdminUser>;
 }
 

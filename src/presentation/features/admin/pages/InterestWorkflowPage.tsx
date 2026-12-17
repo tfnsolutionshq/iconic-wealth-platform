@@ -28,6 +28,7 @@ import type {
 import type {
   ApiInterestYearDetails,
   ApiInterestYearMemberRow,
+  ContributionExtremes,
 } from "@/domain/repositories";
 import {
   formatNaira,
@@ -306,6 +307,8 @@ export function InterestWorkflowPage() {
   const [bands, setBands] = useState<BandDraft[]>([
     { min: "10,000", max: "", rate: "" },
   ]);
+  const bandsEditedRef = useRef(false);
+  const [extremes, setExtremes] = useState<ContributionExtremes | null>(null);
   const [rate, setRate] = useState("");
   const [rounding, setRounding] = useState("Nearest naira");
   const [note, setNote] = useState("");
@@ -692,6 +695,37 @@ export function InterestWorkflowPage() {
       live = false;
     };
   }, [entriesTargetId, w?.calculationRunAt, w?.status, repos.admin]);
+
+  useEffect(() => {
+    const targetYear = w?.year;
+    if (!targetYear || w?.closed || !repos.admin.getContributionExtremes) return;
+    let live = true;
+    repos.admin
+      .getContributionExtremes(targetYear)
+      .then((res) => {
+        if (!live) return;
+        setExtremes(res);
+        if (
+          res.minimum &&
+          res.minimum.amountKobo > 0 &&
+          !w?.bands?.length &&
+          !bandsEditedRef.current
+        ) {
+          const minNaira = formatCommaDigits(
+            String(Math.round(res.minimum.amountKobo / 100)),
+          );
+          setBands((prev) =>
+            prev.length === 1 && !prev[0].max && !prev[0].rate
+              ? [{ ...prev[0], min: minNaira }]
+              : prev,
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [w?.year, w?.closed, w?.bands?.length, repos.admin]);
 
   const audit = (
     action: string,
@@ -1703,7 +1737,13 @@ export function InterestWorkflowPage() {
                         }
                         value={b.min}
                         disabled={locked}
-                        onChange={(e) =>
+                        hint={
+                          i === 0 && extremes?.minimum
+                            ? `Lowest member savings: ${formatNaira(extremes.minimum.amountKobo)}`
+                            : undefined
+                        }
+                        onChange={(e) => {
+                          bandsEditedRef.current = true;
                           setBands((prev) =>
                             prev.map((x, k) =>
                               k === i
@@ -1713,8 +1753,8 @@ export function InterestWorkflowPage() {
                                   }
                                 : x,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                       <div className="flex flex-col gap-1.5">
                         <TextField
@@ -1727,7 +1767,13 @@ export function InterestWorkflowPage() {
                           }
                           value={isOpenEnded ? "" : b.max}
                           disabled={locked || isOpenEnded}
-                          onChange={(e) =>
+                          hint={
+                            isLast && !isOpenEnded && extremes?.maximum
+                              ? `Highest member savings: ${formatNaira(extremes.maximum.amountKobo)}`
+                              : undefined
+                          }
+                          onChange={(e) => {
+                            bandsEditedRef.current = true;
                             setBands((prev) =>
                               prev.map((x, k) =>
                                 k === i
@@ -1738,8 +1784,8 @@ export function InterestWorkflowPage() {
                                     }
                                   : x,
                               ),
-                            )
-                          }
+                            );
+                          }}
                         />
                         {isLast && (
                           <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-mute">
@@ -1749,6 +1795,7 @@ export function InterestWorkflowPage() {
                               checked={isOpenEnded}
                               disabled={locked}
                               onChange={(e) => {
+                                bandsEditedRef.current = true;
                                 const checked = e.target.checked;
                                 setBands((prev) =>
                                   prev.map((x, k) =>
@@ -1773,7 +1820,8 @@ export function InterestWorkflowPage() {
                         placeholder="e.g. 10"
                         value={b.rate}
                         disabled={locked}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          bandsEditedRef.current = true;
                           setBands((prev) =>
                             prev.map((x, k) =>
                               k === i
@@ -1785,8 +1833,8 @@ export function InterestWorkflowPage() {
                                   }
                                 : x,
                             ),
-                          )
-                        }
+                          );
+                        }}
                       />
                       <div className="sm:pt-[26px]">
                         <Button
@@ -1794,9 +1842,10 @@ export function InterestWorkflowPage() {
                           size="md"
                           className="w-full sm:w-auto"
                           disabled={locked || bands.length === 1}
-                          onClick={() =>
-                            setBands((prev) => prev.filter((_, k) => k !== i))
-                          }
+                          onClick={() => {
+                            bandsEditedRef.current = true;
+                            setBands((prev) => prev.filter((_, k) => k !== i));
+                          }}
                         >
                           Remove
                         </Button>
@@ -1808,6 +1857,24 @@ export function InterestWorkflowPage() {
                   Start from any amount (minimum ₦10,000, e.g. ₦3,000,000
                   upwards). Leave “To” blank on the last range for no upper
                   limit (∞).
+                  {(extremes?.minimum || extremes?.maximum) && (
+                    <>
+                      {" "}
+                      System {w.year} range:{" "}
+                      <b className="text-ink">
+                        {extremes?.minimum
+                          ? formatNaira(extremes.minimum.amountKobo)
+                          : "—"}
+                      </b>{" "}
+                      lowest ·{" "}
+                      <b className="text-ink">
+                        {extremes?.maximum
+                          ? formatNaira(extremes.maximum.amountKobo)
+                          : "—"}
+                      </b>{" "}
+                      highest.
+                    </>
+                  )}
                 </p>
               </div>
             )}
