@@ -9,6 +9,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { PASSWORD_RULES, isStrongPassword } from "@/domain/rules";
+import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
@@ -24,6 +25,7 @@ import { paths } from "../../../routes/paths";
 
 export function ResetPasswordPage() {
   const { repos } = useServices();
+  const { session, logout } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -67,6 +69,8 @@ export function ResetPasswordPage() {
         passwordConfirmation: confirm,
       });
       setDone(true);
+      // End any existing session, which may belong to a different account.
+      if (session) await logout();
       toast(msg || "Password reset successful. You can now log in.");
       navigate(paths.login, { replace: true });
     } catch (e) {
