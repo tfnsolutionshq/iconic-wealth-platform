@@ -174,10 +174,6 @@ export function SupportPage() {
           );
         })}
       </Card>
-      <span className="text-[13px] font-semibold text-mute">
-        WhatsApp links are placeholders until Iconic Wealth Hub shares its
-        community and support numbers.
-      </span>
     </div>
   );
 }

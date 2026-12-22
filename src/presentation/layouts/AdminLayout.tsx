@@ -9,9 +9,11 @@ import {
   FileText,
   History,
   House,
+  KeyRound,
   Link2,
   List,
   LogOut,
+  Mail,
   Menu,
   Percent,
   PiggyBank,
@@ -25,6 +27,7 @@ import { useAuth } from "../contexts/AuthContext";
 import { useServices } from "../contexts/ServicesContext";
 import { Logo, cn } from "../design-system";
 import { paths } from "../routes/paths";
+import { ChangePasswordModal } from "../features/auth/components/ChangePasswordModal";
 
 const GROUPS = [
   [
@@ -36,6 +39,7 @@ const GROUPS = [
       [PiggyBank, "Savings", paths.admin.savings],
       [List, "Transactions", paths.admin.transactions],
       [Wallet, "Wallet", paths.admin.wallets],
+      [Mail, "Contact messages", paths.admin.contactMessages],
     ],
   ],
   [
@@ -81,6 +85,7 @@ export function AdminLayout() {
   const { session, logout } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const handleLogout = async () => {
     setOpen(false);
     await logout();
@@ -112,8 +117,15 @@ export function AdminLayout() {
           </span>
         </div>
         <button
+          onClick={() => setPasswordOpen(true)}
+          className="mt-1.5 flex h-9.5 shrink-0 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
+        >
+          <KeyRound size={18} />
+          Change password
+        </button>
+        <button
           onClick={handleLogout}
-          className="mt-1.5 flex h-9.5 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
+          className="flex h-9.5 shrink-0 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
         >
           <LogOut size={18} />
           Log out
@@ -153,8 +165,18 @@ export function AdminLayout() {
               </span>
             </div>
             <button
+              onClick={() => {
+                setOpen(false);
+                setPasswordOpen(true);
+              }}
+              className="mt-1.5 flex h-11 shrink-0 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
+            >
+              <KeyRound size={18} />
+              Change password
+            </button>
+            <button
               onClick={handleLogout}
-              className="mt-1.5 flex h-11 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
+              className="flex h-11 shrink-0 items-center gap-2.5 rounded-[10px] px-3 text-sm font-semibold text-white/75 hover:text-white"
             >
               <LogOut size={18} />
               Log out
@@ -175,6 +197,10 @@ export function AdminLayout() {
         </div>
         <Outlet />
       </main>
+      <ChangePasswordModal
+        open={passwordOpen}
+        onClose={() => setPasswordOpen(false)}
+      />
     </div>
   );
 }

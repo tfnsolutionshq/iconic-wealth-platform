@@ -1,15 +1,19 @@
 import { useId, useState } from "react";
-import { Mail, MapPin, MessageCircle, TriangleAlert } from "lucide-react";
+import { Mail, MapPin, MessageCircle, Phone, TriangleAlert } from "lucide-react";
 import {
   Button,
   ButtonLink,
-  OpenDecisionTag,
   SelectField,
   TextField,
   cn,
 } from "../../../design-system";
+import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
+import { ValidationError } from "@/domain/errors";
 import { env } from "@/app/config/env";
+import { COMMUNITY_GUIDELINES } from "../content/communityGuidelines";
+
+const { contact } = COMMUNITY_GUIDELINES;
 
 const TOPICS = [
   "Membership",
@@ -65,6 +69,7 @@ function MessageField({
 }
 
 export function ContactPage() {
+  const { repos } = useServices();
   const toast = useToast();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -72,8 +77,12 @@ export function ContactPage() {
   const [topic, setTopic] = useState<string>("Membership");
   const [message, setMessage] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function send() {
+  async function send() {
+    if (busy) return;
+    setFormError(null);
     const e: Record<string, string> = {};
     if (!name.trim()) e.name = "Enter your name.";
     if (!/^\S+@\S+\.\S+$/.test(email.trim()))
@@ -83,12 +92,31 @@ export function ContactPage() {
     if (!message.trim()) e.message = "Write a short message.";
     setErrors(e);
     if (Object.keys(e).length) return;
-    setName("");
-    setPhone("");
-    setEmail("");
-    setTopic("Membership");
-    setMessage("");
-    toast("Message sent. We’ll reply by email within one working day.");
+    setBusy(true);
+    try {
+      await repos.contact.send({ name, phone, email, topic, message });
+      setName("");
+      setPhone("");
+      setEmail("");
+      setTopic("Membership");
+      setMessage("");
+      toast("Message sent. We’ll reply by email within one working day.");
+    } catch (err) {
+      if (err instanceof ValidationError) {
+        setErrors(
+          Object.fromEntries(
+            Object.entries(err.fields).map(([field, list]) => [field, list[0]]),
+          ),
+        );
+      }
+      setFormError(
+        err instanceof ValidationError
+          ? "Your message was not sent. Check the details above and try again."
+          : `Your message was not sent. ${(err as Error).message}`,
+      );
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -112,7 +140,7 @@ export function ContactPage() {
           noValidate
           onSubmit={(e) => {
             e.preventDefault();
-            send();
+            void send();
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
@@ -145,14 +173,26 @@ export function ContactPage() {
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
             options={TOPICS}
+            error={errors.topic}
           />
           <MessageField
             value={message}
             onChange={setMessage}
             error={errors.message}
           />
+          {formError && (
+            <p
+              role="alert"
+              className="flex items-start gap-1.5 text-[13px] font-bold text-fail"
+            >
+              <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+              {formError}
+            </p>
+          )}
           <div className="w-full sm:w-auto">
-            <Button type="submit" className="w-full sm:w-auto">Send message</Button>
+            <Button type="submit" className="w-full sm:w-auto" disabled={busy}>
+              {busy ? "Sending…" : "Send message"}
+            </Button>
           </div>
         </form>
 
@@ -165,19 +205,26 @@ export function ContactPage() {
           >
             Chat with support on WhatsApp
           </ButtonLink>
-          <span className="flex items-center gap-3 text-[15px] font-semibold">
+          <a
+            href={env.waSupportUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-3 text-[15px] font-semibold text-ink no-underline hover:text-brand"
+          >
+            <Phone size={20} className="shrink-0 text-mute" />
+            {contact.phone}
+          </a>
+          <a
+            href={`mailto:${contact.email}`}
+            className="flex min-w-0 items-center gap-3 text-[15px] font-semibold text-ink no-underline hover:text-brand"
+          >
             <Mail size={20} className="shrink-0 text-mute" />
-            Approved email address
-          </span>
+            <span className="min-w-0 break-words">{contact.email}</span>
+          </a>
           <span className="flex items-center gap-3 text-[15px] font-semibold">
             <MapPin size={20} className="shrink-0 text-mute" />
-            Approved office address
+            {contact.address}
           </span>
-          <div>
-            <OpenDecisionTag code="CI-01">
-              Contact details pending
-            </OpenDecisionTag>
-          </div>
         </div>
       </section>
     </>

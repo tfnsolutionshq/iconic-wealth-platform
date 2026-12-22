@@ -15,6 +15,7 @@ import {
   HttpTestimonialRepository,
   HttpWalletRepository,
 } from "@/data/repositories/http";
+import { HttpContactRepository } from "@/data/repositories/http/contact";
 import { DemoGateway, PaystackInlineGateway } from "@/data/gateways";
 import { env } from "@/app/config/env";
 
@@ -80,6 +81,7 @@ export function createContainer(): Container {
 
   const repos: Repositories = {
     auth: new HttpAuthRepository(http, setToken),
+    contact: new HttpContactRepository(http),
     // Email verification returns the token needed to finish the profile.
     registration: new HttpRegistrationRepository(http, setToken),
     member: new HttpMemberRepository(http),

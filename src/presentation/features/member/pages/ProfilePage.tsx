@@ -4,17 +4,14 @@ import {
   Banknote,
   Check,
   ChevronRight,
-  Eye,
-  EyeOff,
   KeyRound,
   Landmark,
   LogOut,
   MessageCircle,
-  TriangleAlert,
 } from "lucide-react";
 import type { Bank } from "@/domain/entities";
 import type { ChangeField } from "@/domain/repositories";
-import { NG_STATES, isStrongPassword } from "@/domain/rules";
+import { NG_STATES } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -28,6 +25,7 @@ import {
   TextField,
 } from "../../../design-system";
 import { paths } from "../../../routes/paths";
+import { ChangePasswordModal } from "../../auth/components/ChangePasswordModal";
 import { BankSelect } from "../components/BankSelect";
 
 const CHANGE_OPTIONS: ChangeField[] = ["Phone number", "Email"];
@@ -119,14 +117,6 @@ export function ProfilePage() {
   }, [memberId, repos.payout]);
 
   const [pwOpen, setPwOpen] = useState(false);
-  const [pwCurrent, setPwCurrent] = useState("");
-  const [pwNext, setPwNext] = useState("");
-  const [pwConfirm, setPwConfirm] = useState("");
-  const [showPwCurrent, setShowPwCurrent] = useState(false);
-  const [showPwNext, setShowPwNext] = useState(false);
-  const [showPwConfirm, setShowPwConfirm] = useState(false);
-  const [pwBusy, setPwBusy] = useState(false);
-  const [pwError, setPwError] = useState<string | null>(null);
 
   if (!member) return <LoadingScreen />;
   const curState = state ?? member.stateOfResidence;
@@ -228,35 +218,6 @@ export function ProfilePage() {
       toast((e as Error).message || "Could not submit your request.");
     } finally {
       setReqBusy(false);
-    }
-  };
-
-  const pwMismatch =
-    pwConfirm && pwConfirm !== pwNext ? "Passwords don’t match." : undefined;
-  const pwValid =
-    pwCurrent.length > 0 && isStrongPassword(pwNext) && pwNext === pwConfirm;
-
-  const handleChangePassword = async () => {
-    if (!pwValid || pwBusy) return;
-    setPwBusy(true);
-    setPwError(null);
-    try {
-      const msg = repos.auth.changePassword
-        ? await repos.auth.changePassword({
-            currentPassword: pwCurrent,
-            password: pwNext,
-            passwordConfirmation: pwConfirm,
-          })
-        : undefined;
-      setPwOpen(false);
-      setPwCurrent("");
-      setPwNext("");
-      setPwConfirm("");
-      toast(msg || "Password updated.");
-    } catch (e) {
-      setPwError((e as Error).message || "Could not update your password.");
-    } finally {
-      setPwBusy(false);
     }
   };
 
@@ -554,116 +515,7 @@ export function ProfilePage() {
         />
       </Modal>
 
-      <Modal
-        open={pwOpen}
-        title="Change password"
-        onClose={() => {
-          if (pwBusy) return;
-          setPwOpen(false);
-          setPwError(null);
-        }}
-        footer={
-          <>
-            <Button
-              variant="outline"
-              size="md"
-              disabled={pwBusy}
-              onClick={() => {
-                setPwOpen(false);
-                setPwError(null);
-              }}
-            >
-              Cancel
-            </Button>
-            <Button
-              size="md"
-              disabled={!pwValid || pwBusy}
-              onClick={() => void handleChangePassword()}
-            >
-              {pwBusy ? "Updating…" : "Update password"}
-            </Button>
-          </>
-        }
-      >
-        <TextField
-          label="Current password"
-          type={showPwCurrent ? "text" : "password"}
-          value={pwCurrent}
-          disabled={pwBusy}
-          onChange={(e) => {
-            setPwCurrent(e.target.value);
-            setPwError(null);
-          }}
-          trailing={
-            <button
-              type="button"
-              aria-label={showPwCurrent ? "Hide password" : "Show password"}
-              onClick={() => setShowPwCurrent((v) => !v)}
-              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
-            >
-              {showPwCurrent ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          }
-        />
-        <TextField
-          label="New password"
-          type={showPwNext ? "text" : "password"}
-          value={pwNext}
-          disabled={pwBusy}
-          onChange={(e) => {
-            setPwNext(e.target.value);
-            setPwError(null);
-          }}
-          trailing={
-            <button
-              type="button"
-              aria-label={showPwNext ? "Hide password" : "Show password"}
-              onClick={() => setShowPwNext((v) => !v)}
-              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
-            >
-              {showPwNext ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          }
-          error={
-            pwNext && !isStrongPassword(pwNext)
-              ? "Use at least 8 characters, with upper and lower case letters and a number."
-              : undefined
-          }
-        />
-        <TextField
-          label="Confirm new password"
-          type={showPwConfirm ? "text" : "password"}
-          value={pwConfirm}
-          disabled={pwBusy}
-          onChange={(e) => {
-            setPwConfirm(e.target.value);
-            setPwError(null);
-          }}
-          trailing={
-            <button
-              type="button"
-              aria-label={showPwConfirm ? "Hide password" : "Show password"}
-              onClick={() => setShowPwConfirm((v) => !v)}
-              className="flex size-9 items-center justify-center rounded-full text-mute hover:bg-soft hover:text-ink"
-            >
-              {showPwConfirm ? <EyeOff size={18} /> : <Eye size={18} />}
-            </button>
-          }
-          error={pwMismatch}
-        />
-        {pwError && (
-          <p className="flex items-center gap-1.5 text-[13px] font-bold text-fail">
-            <TriangleAlert size={14} />
-            {pwError}
-          </p>
-        )}
-        {pwNext && !isStrongPassword(pwNext) && (
-          <p className="flex items-center gap-1.5 text-[13px] font-semibold text-mute">
-            <TriangleAlert size={14} />
-            At least 8 characters, upper and lower case, and a number.
-          </p>
-        )}
-      </Modal>
+      <ChangePasswordModal open={pwOpen} onClose={() => setPwOpen(false)} />
     </div>
   );
 }

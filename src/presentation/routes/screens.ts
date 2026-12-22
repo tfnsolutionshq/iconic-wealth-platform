@@ -58,5 +58,6 @@ export const SCREENS: Screen[] = [
   { path: '/admin/audit-log', title: 'Audit log', area: 'admin', status: 'implemented', prd: 'ADM-23', ref: '#/admin/audit-log', notes: 'Category tabs, date and search filters, export. Entries are append-only.' },
   { path: '/admin/settings', title: 'Settings', area: 'admin', status: 'implemented', prd: 'ADM-24 to ADM-27 (v5)', ref: '#/admin/settings', notes: 'Roles matrix; platform settings (Super Admin, audited); admin users; notification matrix.' },
   { path: '/admin/content', title: 'Content (testimonials)', area: 'admin', status: 'implemented', prd: 'ADM-28 (v5)', ref: '#/admin/content', notes: 'Add, edit, publish/unpublish, reorder, delete; consent tick. Website reads TestimonialRepository.listPublished().' },
+  { path: '/admin/contact-messages', title: 'Contact messages', area: 'admin', status: 'implemented', prd: 'WEB-08', ref: '#/admin/contact-messages', notes: 'Messages from the public contact form, with email and WhatsApp reply.' },
 ];
 export const screenFor = (path: string) => SCREENS.find((s) => s.path === path);
