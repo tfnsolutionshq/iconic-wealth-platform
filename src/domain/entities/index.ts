@@ -457,6 +457,23 @@ export interface AuditLogPage {
   meta: AuditLogMeta;
 }
 
+/** A message sent from the public contact form. */
+export interface ContactInput {
+  name: string;
+  phone: string;
+  email: string;
+  topic: string;
+  message: string;
+}
+export interface ContactSubmission extends ContactInput {
+  id: string;
+  sentAt: string;
+}
+export interface ContactSubmissionPage {
+  rows: ContactSubmission[];
+  meta: AuditLogMeta;
+}
+
 export type InterestStatus =
   | "Not started"
   | "Draft"

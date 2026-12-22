@@ -47,6 +47,7 @@ const ReferralsPage = lazy(() => import('../features/admin/pages/ReferralsPage')
 const AuditLogPage = lazy(() => import('../features/admin/pages/AuditLogPage').then(m => ({ default: m.AuditLogPage })));
 const SettingsPage = lazy(() => import('../features/admin/pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const ContentPage = lazy(() => import('../features/admin/pages/ContentPage').then(m => ({ default: m.ContentPage })));
+const ContactMessagesPage = lazy(() => import('../features/admin/pages/ContactMessagesPage').then(m => ({ default: m.ContactMessagesPage })));
 
 /** Implemented pages. Any screen in SCREENS without an entry here renders ScaffoldPage. */
 const PAGES: Record<string, ReactElement> = {
@@ -60,7 +61,7 @@ const PAGES: Record<string, ReactElement> = {
   '/admin/interest': <InterestPage />, '/admin/interest/:year': <InterestWorkflowPage />,
   '/admin/payouts': <PayoutsPage />, '/admin/payouts/:id': <PayoutBatchPage />,
   '/admin/reports': <ReportsPage />, '/admin/referrals': <ReferralsPage />, '/admin/audit-log': <AuditLogPage />,
-  '/admin/settings': <SettingsPage />, '/admin/content': <ContentPage />,
+  '/admin/settings': <SettingsPage />, '/admin/content': <ContentPage />, '/admin/contact-messages': <ContactMessagesPage />,
 };
 /** Member and admin pages load on demand (separate chunks) so website visitors don't download portal code. */
 const element = (path: string) => <Suspense fallback={<LoadingScreen />}>{PAGES[path] ?? <ScaffoldPage path={path} />}</Suspense>;

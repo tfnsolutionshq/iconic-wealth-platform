@@ -59,5 +59,6 @@ export const paths = {
     audit: "/admin/audit-log",
     settings: "/admin/settings",
     content: "/admin/content",
+    contactMessages: "/admin/contact-messages",
   },
 } as const;

@@ -12,6 +12,9 @@ import type {
   AuditCategory,
   AuditEntry,
   AuditLogPage,
+  ContactInput,
+  ContactSubmission,
+  ContactSubmissionPage,
   AuditLogQuery,
   Bank,
   ContributionPaymentMethod,
@@ -1277,7 +1280,16 @@ export interface AdminRepository {
   currentAdmin(role: AdminRole): Promise<AdminUser>;
 }
 
+export interface ContactRepository {
+  /** Public contact form: `POST /contact`. */
+  send(input: ContactInput): Promise<string | void>;
+  /** Admin inbox: `GET /admin/contact-submissions`. */
+  list(page?: number): Promise<ContactSubmissionPage>;
+  get(id: string): Promise<ContactSubmission>;
+}
+
 export interface Repositories {
+  contact: ContactRepository;
   auth: AuthRepository;
   registration: RegistrationRepository;
   member: MemberRepository;

@@ -66,6 +66,7 @@ export const COMMUNITY_GUIDELINES = {
   contact: {
     phone: "+234 816 592 7232",
     email: "iconicwealth2026@gmail.com",
+    address: "Awka, Anambra State",
   },
   signoff:
     "Be an Iconic Wealth Queen today. Together, we save, invest, and build wealth.",
