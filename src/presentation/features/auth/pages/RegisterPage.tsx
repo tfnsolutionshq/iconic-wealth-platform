@@ -16,7 +16,7 @@ import {
 import {
   HEARD_OPTIONS,
   MIN_AGE,
-  NG_STATES,
+  NG_STATE_OPTIONS,
   REFERRAL_OPTION,
   ageOn,
   isPhone,
@@ -325,7 +325,7 @@ export function RegisterPage() {
             <div className="grid gap-4 sm:grid-cols-2">
               <SelectField
                 label="State of residence"
-                options={NG_STATES}
+                options={NG_STATE_OPTIONS}
                 placeholder="Select your state"
                 value={d.stateOfResidence}
                 onChange={(e) => set("stateOfResidence")(e.target.value)}

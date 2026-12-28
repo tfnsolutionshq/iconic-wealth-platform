@@ -35,7 +35,7 @@ import {
   formatReferrer,
   MONTHS,
   MONTHS_SHORT,
-  NG_STATES,
+  NG_STATE_OPTIONS,
   naira,
   toNaira,
 } from "@/domain/rules";
@@ -1437,7 +1437,7 @@ export function MemberDetailPage() {
             />
             <SelectField
               label="State of residence"
-              options={NG_STATES}
+              options={NG_STATE_OPTIONS}
               value={editDraft.stateOfResidence}
               onChange={(e) =>
                 setEditDraft((d) => ({
