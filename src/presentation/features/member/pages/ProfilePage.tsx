@@ -11,7 +11,7 @@ import {
 } from "lucide-react";
 import type { Bank } from "@/domain/entities";
 import type { ChangeField } from "@/domain/repositories";
-import { NG_STATES } from "@/domain/rules";
+import { NG_STATE_OPTIONS } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -280,7 +280,7 @@ export function ProfilePage() {
             label="State of residence"
             value={curState}
             onChange={(e) => setState(e.target.value)}
-            options={NG_STATES}
+            options={NG_STATE_OPTIONS}
             placeholder="Select state"
             error={stateError}
           />

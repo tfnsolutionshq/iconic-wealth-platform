@@ -1,6 +1,8 @@
 import { ageOn } from './calendar';
 
-export const NG_STATES = ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT (Abuja)', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'] as const;
+export const NG_STATES = ['Abia', 'Adamawa', 'Akwa Ibom', 'Anambra', 'Bauchi', 'Bayelsa', 'Benue', 'Borno', 'Cross River', 'Delta', 'Ebonyi', 'Edo', 'Ekiti', 'Enugu', 'FCT', 'Gombe', 'Imo', 'Jigawa', 'Kaduna', 'Kano', 'Katsina', 'Kebbi', 'Kogi', 'Kwara', 'Lagos', 'Nasarawa', 'Niger', 'Ogun', 'Ondo', 'Osun', 'Oyo', 'Plateau', 'Rivers', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara'] as const;
+/** The API only accepts 'FCT'; people see 'FCT (Abuja)'. */
+export const NG_STATE_OPTIONS = NG_STATES.map((value) => ({ value, label: value === 'FCT' ? 'FCT (Abuja)' : value }));
 export const HEARD_OPTIONS = ['A member referred me', 'Social media', 'Advert', 'Church or event', 'Friend or family (not a member)', 'Other'] as const;
 export const REFERRAL_OPTION = HEARD_OPTIONS[0];
 export const MIN_AGE = 18; // assumption, pending client confirmation

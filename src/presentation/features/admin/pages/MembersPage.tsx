@@ -49,6 +49,7 @@ import {
   MONTHS,
   MONTHS_SHORT,
   NG_STATES,
+  NG_STATE_OPTIONS,
   REFERRAL_OPTION,
 } from "@/domain/rules";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
@@ -1293,7 +1294,7 @@ export function MembersPage() {
           <div className="grid gap-3 sm:grid-cols-2">
             <SelectField
               label="State of residence"
-              options={NG_STATES}
+              options={NG_STATE_OPTIONS}
               placeholder="Select state"
               value={addForm.stateOfResidence}
               error={addErrors.stateOfResidence}
