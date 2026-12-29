@@ -4919,6 +4919,11 @@ export class HttpAdminRepository implements AdminRepository {
     );
     return envelope.data!;
   }
+  async deleteUnverifiedMember(id: string): Promise<void> {
+    await this.http.delete(
+      `/admin/members/${encodeURIComponent(id)}/unverified`,
+    );
+  }
   async suspendMember(id: string, reason: string): Promise<ApiMember | null> {
     try {
       const payload = await this.http.post<

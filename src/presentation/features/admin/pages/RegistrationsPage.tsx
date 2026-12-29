@@ -5,6 +5,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  Trash2,
+  TriangleAlert,
   X,
 } from "lucide-react";
 import type { ApiMember, ApiMemberStatus } from "@/domain/repositories";
@@ -76,6 +78,7 @@ export function RegistrationsPage() {
   const [selId, setSelId] = useState<string | undefined>();
   const [rejectFor, setRejectFor] = useState<ApiMember | null>(null);
   const [reason, setReason] = useState("");
+  const [deleteFor, setDeleteFor] = useState<ApiMember | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Debounce search
@@ -141,6 +144,24 @@ export function RegistrationsPage() {
       setRejectFor(null);
       setReason("");
       toast("Registration rejected.");
+    } catch (e) {
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ── Delete (never-verified registrations only) ────────────────────────────
+  const deleteRegistration = async () => {
+    if (!deleteFor) return;
+    setBusy(true);
+    try {
+      await repos.admin.deleteUnverifiedMember(deleteFor.id);
+      toast(`${deleteFor.full_name}’s registration deleted.`);
+      setDeleteFor(null);
+      // Deleting the last row of a later page would leave an empty page behind.
+      if (rows.length === 1 && page > 1) setPage(page - 1);
+      else await fetchPage();
     } catch (e) {
       toast((e as Error).message);
     } finally {
@@ -316,7 +337,26 @@ export function RegistrationsPage() {
                 ))}
               </dl>
 
-              {/* Actions — only for pending_approval */}
+              {selected.status === "pending_email_verification" && (
+                <>
+                  <Banner tone="info" icon={<TriangleAlert size={20} />}>
+                    This person started registering but hasn’t verified their
+                    email, so there is nothing to approve yet.
+                  </Banner>
+                  <Button
+                    size="md"
+                    variant="outline"
+                    className="self-start text-fail"
+                    disabled={busy}
+                    onClick={() => setDeleteFor(selected)}
+                  >
+                    <Trash2 size={18} />
+                    Delete registration
+                  </Button>
+                </>
+              )}
+
+              {/* Approve / reject — only for pending_approval */}
               {selected.status === "pending_approval" && (
                 <>
                   <Banner tone="info" icon={<Check size={20} />}>
@@ -376,6 +416,33 @@ export function RegistrationsPage() {
           )}
         </div>
       </div>
+
+      {/* Delete modal */}
+      <Modal
+        open={!!deleteFor}
+        title="Delete registration"
+        onClose={() => setDeleteFor(null)}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDeleteFor(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              disabled={busy}
+              onClick={deleteRegistration}
+            >
+              {busy ? "Deleting…" : "Delete registration"}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-mute">
+          Permanently delete the registration for{" "}
+          <b className="text-ink">{deleteFor?.full_name}</b> (
+          {deleteFor?.email})? This can’t be undone.
+        </p>
+      </Modal>
 
       {/* Reject modal */}
       <Modal

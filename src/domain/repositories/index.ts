@@ -1003,6 +1003,8 @@ export interface AdminRepository {
   approveMember(id: string): Promise<ApiMember>;
   /** POST /admin/members/:id/reject */
   rejectMember(id: string, reason: string): Promise<ApiMember>;
+  /** DELETE /admin/members/:id/unverified: permanently removes a registration whose email was never verified. */
+  deleteUnverifiedMember(id: string): Promise<void>;
   /** POST /admin/members/:id/suspend with `{ reason }` */
   suspendMember(id: string, reason: string): Promise<ApiMember | null>;
   /** POST /admin/members/:id/reinstate with `{ reason }` */

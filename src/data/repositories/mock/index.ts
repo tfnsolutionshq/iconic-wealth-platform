@@ -1453,6 +1453,11 @@ export class MockAdminRepository implements AdminRepository {
   ): Promise<import("@/domain/repositories").ApiMember> {
     throw new Error("rejectMember is only available on the live API.");
   }
+  async deleteUnverifiedMember(_id: string): Promise<void> {
+    throw new Error(
+      "deleteUnverifiedMember is only available on the live API.",
+    );
+  }
   async suspendMember(
     id: string,
     reason: string,
