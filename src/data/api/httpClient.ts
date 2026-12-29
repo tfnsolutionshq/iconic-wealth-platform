@@ -65,6 +65,8 @@ const FRIENDLY_ERROR_CODES: Record<string, string> = {
     "This request has already been submitted. Please refresh to see the latest status.",
   already_processed:
     "This request has already been processed. Please refresh to see the latest status.",
+  verification_code_throttled:
+    "We sent you a code recently. Check your inbox, or wait a minute before asking for a new one.",
   unauthenticated: "Your session has expired. Please log in again.",
   token_expired: "Your session has expired. Please log in again.",
   forbidden: "You don’t have permission to perform this action.",

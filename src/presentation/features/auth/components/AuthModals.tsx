@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, Info } from "lucide-react";
 import { Button, Checkbox, Modal, TextField } from "../../../design-system";
-import { PASSWORD_RULES, isStrongPassword } from "@/domain/rules";
+import { PASSWORD_RULES, isEmail, isStrongPassword } from "@/domain/rules";
 import { POLICIES, type PolicyKey } from "./policies";
 
 export function PolicyModal({
@@ -73,8 +73,11 @@ export function OtpModal({
   requireEmail?: boolean;
   onCancel: () => void;
   onConfirm: (code: string, email: string) => Promise<boolean>;
-  /** Called when the user clicks "Resend code". */
-  onResend?: () => Promise<void>;
+  /**
+   * Called with the email in use when the user clicks "Resend code". Resolves to the
+   * seconds to wait before the next resend; a rejection's message is shown in the modal.
+   */
+  onResend?: (email: string) => Promise<number | void>;
   /** Optional error to display beneath the OTP input (e.g. expired code). */
   customError?: string | null;
 }) {
@@ -83,30 +86,21 @@ export function OtpModal({
   const [error, setError] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(initialSeconds);
   const [resending, setResending] = useState(false);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Reset state and start countdown whenever the modal opens.
+  // Reset only when the modal opens, so a new cooldown never wipes what was typed.
   useEffect(() => {
     if (!open) return;
     setDigits(["", "", "", "", "", ""]);
-    setEmailInput("");
+    setEmailInput(destination);
     setError("");
     setSecondsLeft(initialSeconds);
+  }, [open]);
 
-    timerRef.current = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          clearInterval(timerRef.current!);
-          return 0;
-        }
-        return s - 1;
-      });
-    }, 1000);
-
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [open, initialSeconds, requireEmail]);
+  useEffect(() => {
+    if (!open || secondsLeft <= 0) return;
+    const timer = setTimeout(() => setSecondsLeft((s) => s - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [open, secondsLeft]);
 
   const code = digits.join("");
   // The email used for verification: either the user-entered value (requireEmail)
@@ -123,23 +117,22 @@ export function OtpModal({
 
   const handleResend = async () => {
     if (!onResend) return;
+    if (requireEmail && !isEmail(effectiveEmail)) {
+      setError("Enter a valid email address.");
+      return;
+    }
     setResending(true);
+    setError("");
+    setDigits(["", "", "", "", "", ""]);
     try {
-      await onResend();
-      // Restart the countdown.
-      if (timerRef.current) clearInterval(timerRef.current);
-      setSecondsLeft(initialSeconds);
-      timerRef.current = setInterval(() => {
-        setSecondsLeft((s) => {
-          if (s <= 1) {
-            clearInterval(timerRef.current!);
-            return 0;
-          }
-          return s - 1;
-        });
-      }, 1000);
-      setDigits(["", "", "", "", "", ""]);
-      setError("");
+      const wait = await onResend(effectiveEmail);
+      setSecondsLeft(wait ?? 60);
+    } catch (e) {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "We couldn’t send a new code. Please try again.",
+      );
     } finally {
       setResending(false);
     }
@@ -204,9 +197,12 @@ export function OtpModal({
           />
         ))}
       </div>
-      {error || customError ? (
-        <p className="text-[13px] font-bold text-fail">{error || customError}</p>
-      ) : secondsLeft > 0 ? (
+      {(error || customError) && (
+        <p role="alert" className="text-[13px] font-bold text-fail">
+          {error || customError}
+        </p>
+      )}
+      {secondsLeft > 0 ? (
         <p className="text-[13px] font-semibold text-mute">
           Didn't get it? Resend in {secondsLeft}s.
         </p>
@@ -215,7 +211,7 @@ export function OtpModal({
           type="button"
           disabled={resending}
           onClick={handleResend}
-          className="text-[13px] font-bold text-brand hover:underline disabled:opacity-50"
+          className="self-start text-[13px] font-bold text-brand hover:underline disabled:opacity-50"
         >
           {resending ? "Sending…" : "Resend code"}
         </button>
