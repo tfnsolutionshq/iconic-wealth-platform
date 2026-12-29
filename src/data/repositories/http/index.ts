@@ -2564,12 +2564,20 @@ export class HttpRegistrationRepository implements RegistrationRepository {
   async resendEmailCode(email: string): Promise<RegistrationStarted> {
     try {
       const envelope = await this.http.post<ApiEnvelope<RegisterApiData>>(
-        "/registrations/resend-code",
+        "/auth/member/register/resend-code",
         { email },
       );
+      const verification = envelope.data?.verification;
       return {
         emailSent: true,
         message: envelope.message,
+        verification: verification
+          ? {
+              expiresAt: verification.expires_at,
+              resendAvailableInSeconds:
+                verification.resend_available_in_seconds,
+            }
+          : undefined,
       };
     } catch (error) {
       rethrowWithFieldErrors(error);
@@ -2595,8 +2603,10 @@ export class HttpRegistrationRepository implements RegistrationRepository {
       const payload = await this.http.post<ApiEnvelope<unknown> | unknown>(
         "/auth/member/register/complete",
         {
-          first_name: r.firstName,
-          last_name: r.lastName,
+          // Blank when the member resumed with a code instead of filling in step 1;
+          // the API already holds the names from the original registration.
+          first_name: r.firstName || undefined,
+          last_name: r.lastName || undefined,
           next_of_kin_name: r.nextOfKin.name,
           relationship: r.nextOfKin.relationship,
           next_of_kin_phone: r.nextOfKin.phone,
@@ -4908,6 +4918,11 @@ export class HttpAdminRepository implements AdminRepository {
       { reason },
     );
     return envelope.data!;
+  }
+  async deleteUnverifiedMember(id: string): Promise<void> {
+    await this.http.delete(
+      `/admin/members/${encodeURIComponent(id)}/unverified`,
+    );
   }
   async suspendMember(id: string, reason: string): Promise<ApiMember | null> {
     try {

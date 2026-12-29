@@ -96,6 +96,7 @@ export function RegisterPage() {
     if (started) {
       // The account already exists; re-submitting would create a duplicate registration.
       setStep(2);
+      setOtpRequireEmail(false);
       setOtpOpen(true);
       return;
     }
@@ -117,6 +118,7 @@ export function RegisterPage() {
       }
       setStarted(true);
       setStep(2);
+      setOtpRequireEmail(false);
       setOtpOpen(true);
       if (result.verification?.resendAvailableInSeconds) {
         setResendSeconds(result.verification.resendAvailableInSeconds);
@@ -452,17 +454,17 @@ export function RegisterPage() {
         destination={d.email}
         title="Verify your email"
         confirmLabel="Verify email"
-        initialSeconds={resendSeconds}
+        // No code was sent on this path, so a resend is available straight away.
+        initialSeconds={otpRequireEmail ? 0 : resendSeconds}
         requireEmail={otpRequireEmail}
         onCancel={() => {
           setOtpOpen(false);
           setStep(1);
         }}
-        onResend={async () => {
-          const resent = await repos.registration.resendEmailCode(d.email);
-          if (resent.verification?.resendAvailableInSeconds) {
-            setResendSeconds(resent.verification.resendAvailableInSeconds);
-          }
+        onResend={async (email) => {
+          const resent = await repos.registration.resendEmailCode(email);
+          toast(resent.message || "We’ve sent a new code.");
+          return resent.verification?.resendAvailableInSeconds;
         }}
         onConfirm={async (code, email) => {
           try {
@@ -470,6 +472,7 @@ export function RegisterPage() {
             if (ok) {
               setOtpOpen(false);
               setOtpRequireEmail(false);
+              setD((current) => ({ ...current, email }));
               setVerified(true);
               setStep(3);
               toast("Email verified.");

@@ -107,6 +107,38 @@ describe('HttpRegistrationRepository', () => {
     });
   });
 
+  it('resends the code through the registration endpoint and returns the new cooldown', async () => {
+    const fetchMock = stubFetch(200, {
+      success: true,
+      message: 'A new verification code has been sent.',
+      data: { verification: { expires_at: '2026-11-03T08:57:23+00:00', resend_available_in_seconds: 45 } },
+      errors: null,
+      meta: null,
+    });
+
+    const repo = new HttpRegistrationRepository(new HttpClient('https://api.example.com/api/v1', () => null), () => {});
+    const resent = await repo.resendEmailCode('ada@example.com');
+
+    expect((fetchMock.mock.calls[0] as unknown as [string])[0]).toBe(
+      'https://api.example.com/api/v1/auth/member/register/resend-code',
+    );
+    expect(bodyOf(fetchMock.mock.calls[0])).toEqual({ email: 'ada@example.com' });
+    expect(resent).toMatchObject({ emailSent: true, verification: { resendAvailableInSeconds: 45 } });
+  });
+
+  it('explains the wait when a new code is requested too soon', async () => {
+    stubFetch(422, {
+      success: false,
+      message: 'Please wait before requesting another code.',
+      data: null,
+      errors: { code: ['verification_code_throttled'] },
+      meta: null,
+    });
+
+    const repo = new HttpRegistrationRepository(new HttpClient('https://api.example.com/api/v1', () => null), () => {});
+    await expect(repo.resendEmailCode('ada@example.com')).rejects.toThrow(/wait a minute/i);
+  });
+
   it('stores the token returned after email verification', async () => {
     stubFetch(200, {
       success: true,

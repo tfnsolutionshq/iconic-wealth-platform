@@ -29,6 +29,16 @@ const envelope = (data: unknown, meta: unknown = null) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 describe('HttpAdminRepository', () => {
+  it('deletes an unverified registration', async () => {
+    const fetchMock = stubFetch(200, envelope(null));
+
+    await repo().deleteUnverifiedMember('m/1');
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('https://api.example.com/api/v1/admin/members/m%2F1/unverified');
+    expect(init.method).toBe('DELETE');
+  });
+
   it('unwraps and normalises the paginated member list', async () => {
     const meta = {
       current_page: 1,
