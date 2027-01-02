@@ -1,6 +1,7 @@
 import { lazy, Suspense, type ReactElement } from 'react';
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
 import { LoadingScreen } from '../design-system';
+import { RouteErrorPage } from './RouteErrorPage';
 import { SCREENS } from './screens';
 import { AuthLayout, SiteLayout } from '../layouts/SiteLayout';
 import { MemberLayout } from '../layouts/MemberLayout';
@@ -68,7 +69,7 @@ const element = (path: string) => <Suspense fallback={<LoadingScreen />}>{PAGES[
 const children = (filter: (p: string) => boolean): RouteObject[] => SCREENS.filter(s => filter(s.path)).map(s => ({ path: s.path, element: element(s.path) }));
 const AUTH_ONLY = ['/login', '/forgot-password', '/reset-password', '/register'];
 
-export const router = createBrowserRouter([
+const routes: RouteObject[] = [
   {
     element: <SiteLayout />,
     children: children(
@@ -88,4 +89,8 @@ export const router = createBrowserRouter([
     children: children((p) => p.startsWith("/admin")),
   },
   { path: "*", element: <Navigate to="/" replace /> },
+];
+
+export const router = createBrowserRouter([
+  { errorElement: <RouteErrorPage />, children: routes },
 ]);
