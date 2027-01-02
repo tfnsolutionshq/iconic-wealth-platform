@@ -1,13 +1,16 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { Check, TriangleAlert } from "lucide-react";
 import { UnauthorizedError, ValidationError } from "@/domain/errors";
+import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
   Banner,
   Button,
+  ButtonLink,
   Checkbox,
+  LoadingScreen,
   Logo,
   SelectField,
   TextField,
@@ -47,12 +50,32 @@ const EMPTY: RegistrationDetails = {
 const STEPS = ["Your details", "Verify your email", "Next of kin and password"];
 
 /** WEB-09 to WEB-12: details → email code → next of kin + agreement → create password (modal) → submit. */
+/** Registering would replace the signed-in account's session, so send them home instead. */
 export function RegisterPage() {
+  const { session } = useAuth();
+  if (session?.kind === "admin")
+    return <Navigate to={paths.admin.home} replace />;
+  if (session?.kind === "member")
+    return <Navigate to={paths.member.home} replace />;
+  return <RegisterForm />;
+}
+
+function RegisterForm() {
   const { repos, clock } = useServices();
   const toast = useToast();
   const navigate = useNavigate();
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [d, setD] = useState(EMPTY);
+  // Set when the member comes from log in or password reset to finish signing up.
+  const resumeRequest = useLocation().state as {
+    resume?: boolean;
+    email?: string;
+  } | null;
+  const [savedEmail] = useState(() => repos.registration.resumeProgress());
+  const [checkingSaved, setCheckingSaved] = useState(!!savedEmail);
+  const [step, setStep] = useState<1 | 2 | 3>(savedEmail ? 3 : 1);
+  const [d, setD] = useState({
+    ...EMPTY,
+    email: savedEmail ?? resumeRequest?.email ?? "",
+  });
   const [errors, setErrors] = useState<FieldErrors<RegistrationDetails>>({});
   const [kin, setKin] = useState({
     name: "",
@@ -65,17 +88,22 @@ export function RegisterPage() {
     agree?: string;
   }>({});
   const [agree, setAgree] = useState(false);
-  const [otpOpen, setOtpOpen] = useState(false);
-  const [otpRequireEmail, setOtpRequireEmail] = useState(false);
+  const askForCode = !savedEmail && !!resumeRequest?.resume;
+  const [otpOpen, setOtpOpen] = useState(askForCode);
+  const [otpRequireEmail, setOtpRequireEmail] = useState(askForCode);
   const [pwOpen, setPwOpen] = useState(false);
   const [pwError, setPwError] = useState<string | null>(null);
   const [policy, setPolicy] = useState<PolicyKey | null>(null);
   const [busy, setBusy] = useState(false);
   const [starting, setStarting] = useState(false);
   const [started, setStarted] = useState(false);
-  const [verified, setVerified] = useState(false);
+  const [verified, setVerified] = useState(!!savedEmail);
   const [formError, setFormError] = useState<string | null>(null);
+  // Which detail the API says already belongs to an account, finished or not.
+  const [alreadyUsed, setAlreadyUsed] = useState<"email" | "phone" | null>(null);
   const [resendSeconds, setResendSeconds] = useState(60);
+  // Step 1 is empty when someone comes back later, so there is nothing to go back to.
+  const resumed = verified && !d.firstName;
   const set = (k: keyof RegistrationDetails) => (v: string) => {
     setD({
       ...d,
@@ -86,7 +114,28 @@ export function RegisterPage() {
     });
     setErrors({ ...errors, [k]: undefined });
     setFormError(null);
+    setAlreadyUsed(null);
   };
+
+  const leaveEndedRegistration = (email: string) =>
+    navigate(paths.login, {
+      replace: true,
+      state: { stay: true, registrationEnded: true, email },
+    });
+
+  // This browser's saved progress goes stale when the member finishes on another device.
+  useEffect(() => {
+    if (!savedEmail) return;
+    let active = true;
+    repos.registration.confirmProgress().then((valid) => {
+      if (!active) return;
+      if (valid) setCheckingSaved(false);
+      else leaveEndedRegistration(savedEmail);
+    });
+    return () => {
+      active = false;
+    };
+  }, [savedEmail, repos]);
 
   const continueStep1 = async () => {
     if (verified) {
@@ -104,6 +153,7 @@ export function RegisterPage() {
     const e = validateDetails(d, clock.now());
     setErrors(e);
     setFormError(null);
+    setAlreadyUsed(null);
     if (Object.keys(e).length) return;
 
     setStarting(true);
@@ -127,8 +177,14 @@ export function RegisterPage() {
       if (error instanceof ValidationError) {
         const fieldErrors = mapRegistrationErrors(error.fields);
         setErrors((current) => ({ ...current, ...fieldErrors }));
-        const detailed = Object.values(error.fields).flat().filter(Boolean).join(" ");
-        setFormError(detailed || error.message);
+        const isTaken = (field: string) =>
+          !!error.fields[field]?.some((m) => /already been taken/i.test(m));
+        if (isTaken("email")) setAlreadyUsed("email");
+        else if (isTaken("phone")) setAlreadyUsed("phone");
+        else {
+          const detailed = Object.values(error.fields).flat().filter(Boolean).join(" ");
+          setFormError(detailed || error.message);
+        }
       } else {
         setFormError(
           error instanceof Error
@@ -139,6 +195,18 @@ export function RegisterPage() {
     } finally {
       setStarting(false);
     }
+  };
+  const continueWithCode = () => {
+    setOtpRequireEmail(true);
+    setOtpOpen(true);
+  };
+  const startOver = () => {
+    repos.registration.discardProgress();
+    setD(EMPTY);
+    setVerified(false);
+    setStarted(false);
+    setFormError(null);
+    setStep(1);
   };
   const continueStep3 = () => {
     const e: typeof kinErr = {};
@@ -171,10 +239,12 @@ export function RegisterPage() {
         setOtpOpen(true);
         try {
           const resent = await repos.registration.resendEmailCode(d.email);
-          const notice = resent.emailSent
-            ? "Your email verification expired. Enter the new code we’ve sent to continue."
-            : resent.message ||
-              "We couldn’t send a new code. Please try again.";
+          if (!resent.emailSent) {
+            leaveEndedRegistration(d.email);
+            return;
+          }
+          const notice =
+            "Your email verification expired. Enter the new code we’ve sent to continue.";
           setFormError(notice);
           toast(notice);
         } catch (resendError) {
@@ -200,6 +270,8 @@ export function RegisterPage() {
     }
   };
 
+  if (checkingSaved)
+    return <LoadingScreen label="Checking your registration…" />;
   return (
     <div className="flex min-h-screen flex-col lg:flex-row">
       <aside className="flex flex-col gap-6 bg-night px-5 py-6 text-white lg:w-125 lg:px-14 lg:py-12">
@@ -241,7 +313,11 @@ export function RegisterPage() {
           <span>Step {step} of 3</span>
           <span>
             Already a member?{" "}
-            <Link to={paths.login} className="font-bold text-brand">
+            <Link
+              to={paths.login}
+              state={{ stay: true }}
+              className="font-bold text-brand"
+            >
               Log in
             </Link>
           </span>
@@ -361,6 +437,31 @@ export function RegisterPage() {
                 />
               )}
             </div>
+            {alreadyUsed && (
+              <Banner tone="warn" icon={<TriangleAlert size={18} />}>
+                <b>
+                  {alreadyUsed === "email"
+                    ? "This email is already registered."
+                    : "This phone number is already registered."}
+                </b>{" "}
+                {alreadyUsed === "email"
+                  ? "If you didn’t finish registering, you can continue where you stopped."
+                  : "If you didn’t finish registering, continue with the email you used the first time."}
+                <span className="mt-3 flex flex-wrap gap-2.5">
+                  <Button size="sm" onClick={continueWithCode}>
+                    Continue registration
+                  </Button>
+                  <ButtonLink
+                    size="sm"
+                    variant="outline"
+                    to={paths.login}
+                    state={{ stay: true }}
+                  >
+                    Log in instead
+                  </ButtonLink>
+                </span>
+              </Banner>
+            )}
             <Button
               className="self-start"
               onClick={continueStep1}
@@ -371,18 +472,16 @@ export function RegisterPage() {
             <button
               type="button"
               className="self-start text-sm font-semibold text-brand hover:underline"
-              onClick={() => {
-                setOtpRequireEmail(true);
-                setOtpOpen(true);
-              }}
+              onClick={continueWithCode}
             >
-              Have you received a code already?
+              Already started? Continue your registration
             </button>
           </>
         ) : (
           <>
             <Banner icon={<Check size={20} />}>
               <b>{d.email}</b> is verified.
+              {resumed && " Add your next of kin and a password to finish."}
             </Banner>
             <h2 className="text-[28px] font-extrabold">Next of kin</h2>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -438,10 +537,16 @@ export function RegisterPage() {
             {kinErr.agree && (
               <p className="text-[13px] font-bold text-fail">{kinErr.agree}</p>
             )}
-            <div className="flex gap-3">
-              <Button variant="outline" onClick={() => setStep(1)}>
-                Back
-              </Button>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap [&>button]:shrink-0">
+              {resumed ? (
+                <Button variant="outline" onClick={startOver}>
+                  Use a different email
+                </Button>
+              ) : (
+                <Button variant="outline" onClick={() => setStep(1)}>
+                  Back
+                </Button>
+              )}
               <Button onClick={continueStep3}>
                 Continue to create password
               </Button>
@@ -451,7 +556,8 @@ export function RegisterPage() {
       </div>
       <OtpModal
         open={otpOpen}
-        destination={d.email}
+        // A reused phone number says nothing about which email came with it.
+        destination={alreadyUsed === "phone" ? "" : d.email}
         title="Verify your email"
         confirmLabel="Verify email"
         // No code was sent on this path, so a resend is available straight away.
@@ -463,9 +569,31 @@ export function RegisterPage() {
         }}
         onResend={async (email) => {
           const resent = await repos.registration.resendEmailCode(email);
-          toast(resent.message || "We’ve sent a new code.");
+          if (!resent.emailSent) return false;
+          toast("We’ve sent you a new code.");
           return resent.verification?.resendAvailableInSeconds;
         }}
+        notSentHelp={
+          <Banner tone="warn" icon={<TriangleAlert size={18} />}>
+            <b>
+              No code was sent, because there’s no unfinished registration for
+              this email.
+            </b>
+            <span className="mt-1.5 block">
+              If you’ve already created your password, you’ve finished
+              registering. Log in to see whether an admin has approved your
+              account. Otherwise, check that the email is spelled correctly.
+            </span>
+            <ButtonLink
+              size="sm"
+              className="mt-3"
+              to={paths.login}
+              state={{ stay: true }}
+            >
+              Log in to check my status
+            </ButtonLink>
+          </Banner>
+        }
         onConfirm={async (code, email) => {
           try {
             const ok = await repos.registration.verifyEmailCode(email, code);

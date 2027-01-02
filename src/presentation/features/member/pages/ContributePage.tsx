@@ -27,11 +27,12 @@ import {
   formatNairaInput,
   formatShortDate,
   parseNairaInput,
+  minimumFor,
   sanitizeNairaInput,
 } from "@/domain/rules";
 import { paths } from "../../../routes/paths";
 
-const DEFAULT_MIN = DEFAULT_SETTINGS.minimumByYear[2026] ?? 10_000_00;
+const DEFAULT_MIN = minimumFor(DEFAULT_SETTINGS, new Date().getFullYear());
 
 function parseDate(value: string): Date {
   return value.length === 10 ? new Date(`${value}T12:00:00`) : new Date(value);

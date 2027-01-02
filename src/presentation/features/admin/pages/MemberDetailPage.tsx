@@ -39,11 +39,6 @@ import {
   naira,
   toNaira,
 } from "@/domain/rules";
-import {
-  memberSummaries as seedSummaries,
-  members as seedMembers,
-  transactions as seedTransactions,
-} from "@/data/mock/seed";
 import { useAuth } from "../../../contexts/AuthContext";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
@@ -204,60 +199,6 @@ const downloadText = (filename: string, text: string) => {
   a.remove();
   URL.revokeObjectURL(url);
 };
-
-function buildFallbackRecord(rawId: string): MemberRecordView | null {
-  const summary = seedSummaries.find(
-    (s) => s.id.toLowerCase() === rawId.toLowerCase(),
-  );
-  const full = seedMembers.find(
-    (m) => m.id.toLowerCase() === rawId.toLowerCase(),
-  );
-  if (!summary && !full) return null;
-
-  const [firstFromSummary = "Member", ...restName] = (
-    summary?.name ?? `${full?.firstName ?? ""} ${full?.lastName ?? ""}`.trim()
-  ).split(" ");
-  const lastFromSummary = restName.join(" ");
-
-  return {
-    id: full?.id ?? summary?.id ?? rawId,
-    memberCode: full?.id ?? summary?.id ?? rawId,
-    firstName: full?.firstName || firstFromSummary,
-    lastName: full?.lastName || lastFromSummary,
-    gender: full?.gender ?? "Female",
-    dateOfBirth: full?.dateOfBirth ?? "1990-05-12",
-    phone: full?.phone || "+234 803 555 4412",
-    email:
-      full?.email ||
-      `${firstFromSummary.toLowerCase()}.${(lastFromSummary || "member").toLowerCase()}@mail.com`,
-    stateOfResidence: full?.stateOfResidence || "Lagos",
-    address: full?.address || "14 Adeola Odeku St, Victoria Island",
-    nextOfKin: full?.nextOfKin?.name
-      ? full.nextOfKin
-      : {
-          name: `Tunde ${lastFromSummary || firstFromSummary}`,
-          relationship: "Spouse",
-          phone: "0803 555 0198",
-        },
-    payoutAccount: full?.payoutAccount ?? {
-      bankCode: "058",
-      bankName: "GTBank",
-      accountNumber: "0123456789",
-      accountName:
-        `${full?.firstName ?? firstFromSummary} ${full?.lastName ?? lastFromSummary}`.toUpperCase(),
-    },
-    status: summary?.status ?? full?.status ?? "Active",
-    joinedOn: full?.joinedOn ?? summary?.joinedOn ?? "2025-01-14",
-    referredBy: full?.referredBy ?? summary?.referredBy,
-    targetKobo: summary?.targetKobo ?? naira(25_000),
-    savedKobo: summary?.savedKobo ?? naira(235_000),
-    monthsPaid: summary?.monthsPaid ?? 8,
-    totalMonths: 11,
-    currentMonthStatus: summary?.currentMonthStatus ?? "Open",
-    eligibility: summary?.eligibility ?? "Eligible",
-    forfeitReason: summary?.forfeitReason,
-  };
-}
 
 function normalizeMonthStatus(raw?: string | null): MonthStatus {
   const s = (raw ?? "").toLowerCase().trim();
@@ -519,12 +460,14 @@ export function MemberDetailPage() {
   const currentMonthName = MONTHS[now.getMonth()] ?? "Current month";
 
   const admin = session?.kind === "admin" ? session.admin : null;
-  const adminName = admin?.name ?? "Adaeze Okafor";
+  const adminName = admin?.name ?? "Administrator";
   const adminRole = admin?.role ?? "Administrator";
   const isSuperAdmin = adminRole === "SuperAdmin";
 
   const [loading, setLoading] = useState(true);
   const [record, setRecord] = useState<MemberRecordView | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [txs, setTxs] = useState<Transaction[]>([]);
 
   // Modal states
@@ -535,12 +478,12 @@ export function MemberDetailPage() {
     dateOfBirth: "",
     phone: "",
     email: "",
-    stateOfResidence: "Lagos",
+    stateOfResidence: "",
     address: "",
     nextOfKinName: "",
     nextOfKinPhone: "",
-    bankCode: "058",
-    bankName: "GTBank",
+    bankCode: "",
+    bankName: "",
     accountNumber: "",
     targetNaira: "",
     reason: "",
@@ -573,8 +516,8 @@ export function MemberDetailPage() {
     setLoading(true);
 
     const load = async () => {
-      const fallback = buildFallbackRecord(id);
-      let resolved: MemberRecordView | null = fallback;
+      let resolved: MemberRecordView | null = null;
+      let failure: string | null = null;
       let detailTransactions: Transaction[] | null = null;
 
       try {
@@ -582,7 +525,6 @@ export function MemberDetailPage() {
         const mapped = mapApiMemberDetailToRecord(
           detail,
           now.getMonth(),
-          fallback,
         );
         resolved = mapped.record;
         detailTransactions = mapped.recentTransactions;
@@ -604,16 +546,16 @@ export function MemberDetailPage() {
               const mapped = mapApiMemberDetailToRecord(
                 detail,
                 now.getMonth(),
-                fallback,
               );
               resolved = mapped.record;
               detailTransactions = mapped.recentTransactions;
             } catch {
-              resolved = mapApiMemberToRecord(match, fallback);
+              resolved = mapApiMemberToRecord(match);
             }
           }
-        } catch {
-          // Ignore and use fallback/seed record
+        } catch (e) {
+          failure =
+            e instanceof Error ? e.message : "We couldn’t load this member.";
         }
       }
 
@@ -631,21 +573,13 @@ export function MemberDetailPage() {
               t.memberId.toLowerCase() === id.toLowerCase(),
           );
         } catch {
-          // Fallback to seed transactions
-        }
-
-        if (memberTxs.length === 0) {
-          memberTxs = seedTransactions.filter(
-            (t) =>
-              t.memberId.toLowerCase() ===
-                (resolved?.memberCode ?? id).toLowerCase() ||
-              t.memberId.toLowerCase() === id.toLowerCase(),
-          );
+          // The record still opens without its transactions.
         }
       }
 
       if (!live) return;
       setRecord(resolved);
+      setLoadError(failure);
       setTxs(memberTxs);
       setLoading(false);
     };
@@ -654,7 +588,7 @@ export function MemberDetailPage() {
     return () => {
       live = false;
     };
-  }, [id, repos.admin]);
+  }, [id, repos.admin, attempt]);
 
   if (loading) {
     return (
@@ -662,6 +596,19 @@ export function MemberDetailPage() {
         <AdminPageHeader title="Member record" back={paths.admin.members} />
         <div className="px-4 py-5 sm:px-8 sm:py-6">
           <LoadingScreen label="Loading member record…" />
+        </div>
+      </>
+    );
+  }
+
+  if (!record && loadError) {
+    return (
+      <>
+        <AdminPageHeader title="Member record" back={paths.admin.members} />
+        <div className="flex flex-col items-start gap-3 p-8">
+          <b>We couldn’t load this member</b>
+          <p className="text-sm font-semibold text-mute">{loadError}</p>
+          <Button onClick={() => setAttempt((a) => a + 1)}>Try again</Button>
         </div>
       </>
     );
@@ -694,7 +641,7 @@ export function MemberDetailPage() {
       })
       .catch(() => {});
 
-    const currentBankName = record.payoutAccount?.bankName || "GTBank";
+    const currentBankName = record.payoutAccount?.bankName || "";
     const matchedBank =
       banks.find(
         (b) => b.name.toLowerCase() === currentBankName.toLowerCase(),
@@ -708,19 +655,19 @@ export function MemberDetailPage() {
     );
 
     setEditDraft({
-      dateOfBirth: record.dateOfBirth || "1990-05-12",
+      dateOfBirth: record.dateOfBirth || "",
       phone: record.phone === "—" ? "" : record.phone,
       email: record.email === "—" ? "" : record.email,
       stateOfResidence:
         record.stateOfResidence && record.stateOfResidence !== "—"
           ? record.stateOfResidence
-          : "Lagos",
+          : "",
       address: record.address === "—" ? "" : record.address,
       nextOfKinName:
         record.nextOfKin.name === "—" ? "" : record.nextOfKin.name,
       nextOfKinPhone: record.nextOfKin.phone || "",
       bankCode:
-        record.payoutAccount?.bankCode || matchedBank?.code || "058",
+        record.payoutAccount?.bankCode || matchedBank?.code || "",
       bankName: matchedBank?.name || currentBankName,
       accountNumber:
         rawAccountDigits.length === 10 ? rawAccountDigits : "",
@@ -735,6 +682,19 @@ export function MemberDetailPage() {
     const acctDigits = editDraft.accountNumber.replace(/\D/g, "").slice(0, 10);
     if (acctDigits.length > 0 && acctDigits.length !== 10) {
       toast("Account number must be 10 digits.");
+      return;
+    }
+    const currentDigits = (record.payoutAccount?.accountNumber ?? "").replace(
+      /\D/g,
+      "",
+    );
+    const accountChanged =
+      acctDigits.length === 10 &&
+      (acctDigits !== currentDigits ||
+        (editDraft.bankCode !== "" &&
+          editDraft.bankCode !== record.payoutAccount?.bankCode));
+    if (accountChanged && !editDraft.bankCode) {
+      toast("Choose the bank for this account number.");
       return;
     }
 
@@ -784,8 +744,8 @@ export function MemberDetailPage() {
     ) {
       payload.nextOfKinPhone = editDraft.nextOfKinPhone.trim();
     }
-    if (acctDigits.length === 10) {
-      payload.bankCode = editDraft.bankCode || "058";
+    if (accountChanged) {
+      payload.bankCode = editDraft.bankCode;
       payload.accountNumber = acctDigits;
     }
     if (
@@ -830,7 +790,7 @@ export function MemberDetailPage() {
                     bankCode:
                       editDraft.bankCode ||
                       prev.payoutAccount?.bankCode ||
-                      "058",
+                      "",
                     bankName: editDraft.bankName,
                     accountNumber: acctDigits,
                     accountName:
@@ -1438,6 +1398,7 @@ export function MemberDetailPage() {
             <SelectField
               label="State of residence"
               options={NG_STATE_OPTIONS}
+              placeholder="Not provided"
               value={editDraft.stateOfResidence}
               onChange={(e) =>
                 setEditDraft((d) => ({
@@ -1472,6 +1433,7 @@ export function MemberDetailPage() {
             <SelectField
               label="Payout bank"
               options={banks.map((b) => ({ value: b.code, label: b.name }))}
+              placeholder="Select bank"
               value={editDraft.bankCode}
               onChange={(e) => {
                 const picked = banks.find((b) => b.code === e.target.value);

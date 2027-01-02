@@ -265,6 +265,13 @@ export class MockRegistrationRepository implements RegistrationRepository {
   async verifyEmailCode(_email: string, code: string) {
     return delay(/^\d{6}$/.test(code));
   } // demo: any 6 digits
+  resumeProgress(): string | null {
+    return null;
+  }
+  async confirmProgress(): Promise<boolean> {
+    return true;
+  }
+  discardProgress(): void {}
   async submit(r: NewRegistration): Promise<Registration> {
     const reg: Registration = {
       id: ref("R"),

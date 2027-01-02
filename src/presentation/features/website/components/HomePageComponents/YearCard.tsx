@@ -9,7 +9,7 @@ export function YearCard() {
       <div className="flex w-full flex-col gap-4.5 rounded-sheet bg-night p-5 sm:p-6.5 text-white">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[13px] font-semibold text-white/65">
-            Your 2026 savings
+            Your {new Date().getFullYear()} savings
           </span>
           <Pill tone="brand" icon={<Check size={12} />}>
             On track for interest
@@ -39,7 +39,7 @@ export function YearCard() {
             <span className="text-[13px] font-semibold text-white/65">
               September contribution
             </span>
-            <b>Due by Mon 5 Oct</b>
+            <b>Due by 5 Oct</b>
           </span>
           <span className="rounded-pill bg-gold px-4.5 py-2.5 text-[15px] font-bold whitespace-nowrap text-[#2a1a00]">
             Contribute

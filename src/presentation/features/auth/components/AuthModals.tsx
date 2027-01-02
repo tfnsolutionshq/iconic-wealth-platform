@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Check, Info } from "lucide-react";
 import { Button, Checkbox, Modal, TextField } from "../../../design-system";
 import { PASSWORD_RULES, isEmail, isStrongPassword } from "@/domain/rules";
@@ -57,6 +57,7 @@ export function OtpModal({
   onCancel,
   onConfirm,
   onResend,
+  notSentHelp,
   customError,
 }: {
   open: boolean;
@@ -75,9 +76,12 @@ export function OtpModal({
   onConfirm: (code: string, email: string) => Promise<boolean>;
   /**
    * Called with the email in use when the user clicks "Resend code". Resolves to the
-   * seconds to wait before the next resend; a rejection's message is shown in the modal.
+   * seconds to wait before the next resend, or false when no code was sent; a
+   * rejection's message is shown in the modal.
    */
-  onResend?: (email: string) => Promise<number | void>;
+  onResend?: (email: string) => Promise<number | false | void>;
+  /** Shown when `onResend` reports that no code was sent. */
+  notSentHelp?: ReactNode;
   /** Optional error to display beneath the OTP input (e.g. expired code). */
   customError?: string | null;
 }) {
@@ -86,6 +90,7 @@ export function OtpModal({
   const [error, setError] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(initialSeconds);
   const [resending, setResending] = useState(false);
+  const [notSent, setNotSent] = useState(false);
 
   // Reset only when the modal opens, so a new cooldown never wipes what was typed.
   useEffect(() => {
@@ -93,6 +98,7 @@ export function OtpModal({
     setDigits(["", "", "", "", "", ""]);
     setEmailInput(destination);
     setError("");
+    setNotSent(false);
     setSecondsLeft(initialSeconds);
   }, [open]);
 
@@ -123,10 +129,12 @@ export function OtpModal({
     }
     setResending(true);
     setError("");
+    setNotSent(false);
     setDigits(["", "", "", "", "", ""]);
     try {
       const wait = await onResend(effectiveEmail);
-      setSecondsLeft(wait ?? 60);
+      if (wait === false) setNotSent(true);
+      else setSecondsLeft(wait ?? 60);
     } catch (e) {
       setError(
         e instanceof Error
@@ -168,8 +176,8 @@ export function OtpModal({
           label="Email address"
           type="email"
           value={emailInput}
-          onChange={(e) => { setEmailInput(e.target.value); setError(""); }}
-          hint="Enter the email address the code was sent to."
+          onChange={(e) => { setEmailInput(e.target.value); setError(""); setNotSent(false); }}
+          hint="Use the email you registered with. If you don’t have a code, request a new one below."
         />
       ) : (
         <p className="text-mute">
@@ -197,6 +205,7 @@ export function OtpModal({
           />
         ))}
       </div>
+      {notSent && notSentHelp}
       {(error || customError) && (
         <p role="alert" className="text-[13px] font-bold text-fail">
           {error || customError}
@@ -213,7 +222,11 @@ export function OtpModal({
           onClick={handleResend}
           className="self-start text-[13px] font-bold text-brand hover:underline disabled:opacity-50"
         >
-          {resending ? "Sending…" : "Resend code"}
+          {resending
+            ? "Sending…"
+            : requireEmail
+              ? "Send me a new code"
+              : "Resend code"}
         </button>
       ) : (
         <p className="text-[13px] font-semibold text-mute">

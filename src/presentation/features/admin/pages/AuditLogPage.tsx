@@ -24,6 +24,7 @@ import {
 } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { downloadCsv } from "../../../utils/csv";
+import { fetchAllPages } from "../../../utils/pages";
 
 type Tab = "All" | AuditCategory;
 type Range = "all" | "today" | "7" | "30";
@@ -50,6 +51,7 @@ export function AuditLogPage() {
   const [range, setRange] = useState<Range>("all");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -96,11 +98,31 @@ export function AuditLogPage() {
     setPage(1);
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    let all: typeof rows;
+    try {
+      all = await fetchAllPages(async (next) => {
+        const res = await repos.admin.listAuditLog({
+          type: tab === "All" ? "all" : (tab.toLowerCase() as AuditLogQuery["type"]),
+          date: dateParam(range),
+          search,
+          per_page: PAGE_SIZE,
+          page: next,
+        });
+        return { data: res.rows, lastPage: res.meta.last_page };
+      });
+    } catch (e) {
+      toast((e as Error).message || "Could not export the audit log.");
+      return;
+    } finally {
+      setExporting(false);
+    }
     downloadCsv(
       "iwh-audit-log.csv",
       ["When", "Who", "Role", "Action", "Record", "Change", "Type"],
-      rows.map((a) => [
+      all.map((a) => [
         a.at,
         a.actor,
         a.role,

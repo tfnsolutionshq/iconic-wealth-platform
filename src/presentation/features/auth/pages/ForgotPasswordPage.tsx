@@ -138,6 +138,16 @@ export function ForgotPasswordPage() {
                 Log in
               </Link>
             </p>
+            <p className="-mt-3 text-center text-[13px] font-semibold text-mute">
+              Never created a password?{" "}
+              <Link
+                className="font-bold text-brand"
+                to={paths.register}
+                state={{ resume: true, email: email.trim() }}
+              >
+                Continue your registration
+              </Link>
+            </p>
           </form>
         )}
       </div>

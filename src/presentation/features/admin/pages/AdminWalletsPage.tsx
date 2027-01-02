@@ -44,6 +44,7 @@ import {
 } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { downloadCsv } from "../../../utils/csv";
+import { fetchAllPages } from "../../../utils/pages";
 
 type QueueStatusFilter =
   | "open"
@@ -520,7 +521,25 @@ export function AdminWalletsPage() {
     }
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    const list = repos.admin.listWalletWithdrawals?.bind(repos.admin);
+    if (!list) return;
+    let all: typeof rows;
+    try {
+      all = await fetchAllPages(async (next) => {
+        const res = await list({
+          status: statusFilter,
+          needsAttention: needsAttentionOnly || undefined,
+          search: debouncedSearch || undefined,
+          page: next,
+          perPage: 100,
+        });
+        return { data: res.data, lastPage: res.meta.last_page };
+      });
+    } catch (e) {
+      toast(readWithdrawalError(e).message);
+      return;
+    }
     downloadCsv(
       `wallet-withdrawals-${statusFilter}.csv`,
       [
@@ -535,7 +554,7 @@ export function AdminWalletsPage() {
         "Needs Attention",
         "Requested",
       ],
-      rows.map((w) => [
+      all.map((w) => [
         w.reference,
         w.memberCode || w.memberId,
         w.memberName,
@@ -548,7 +567,7 @@ export function AdminWalletsPage() {
         fmtDate(w.createdAt),
       ]),
     );
-    toast("Withdrawals exported.");
+    toast(`Exported ${all.length} withdrawals.`);
   };
 
   // KPI metrics from GET /admin/wallet-withdrawals meta.counts & meta.amounts
@@ -606,7 +625,7 @@ export function AdminWalletsPage() {
               size="sm"
               icon={<Download size={16} />}
               disabled={rows.length === 0}
-              onClick={exportCsv}
+              onClick={() => void exportCsv()}
             >
               Export CSV
             </Button>

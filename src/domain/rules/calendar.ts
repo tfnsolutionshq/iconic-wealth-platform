@@ -30,6 +30,11 @@ export function deadlineFor(year: number, month: MonthIndex): Date {
   return new Date(year, month + 1, 5, 23, 59, 59);
 }
 
+/** Year filter options: the current year first, then the years before it. */
+export function recentYears(now: Date, count = 3): string[] {
+  return Array.from({ length: count }, (_, i) => String(now.getFullYear() - i));
+}
+
 export function daysUntil(now: Date, date: Date): number {
   return Math.ceil((date.getTime() - now.getTime()) / 86_400_000);
 }

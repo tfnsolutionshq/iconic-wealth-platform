@@ -656,3 +656,38 @@ describe('HttpAdminRepository roles', () => {
     ]);
   });
 });
+
+describe('admin transactions', () => {
+  const row = (over: object) => ({
+    id: 't1', type: 'contribution', type_label: 'Savings contribution',
+    date: '2026-12-16T10:22:00Z', description: 'Savings – February 2026',
+    amount: 100100, reference: 'R1', status: 'successful', ...over,
+  });
+
+  it('sends the filter names the API understands', async () => {
+    const fetchMock = stubFetch(200, envelope([]));
+    await repo().listTransactions({ kind: 'Contribution', range: '7', per_page: 100 });
+    await repo().listTransactions({ kind: 'Payout', range: 'today' });
+    const query = (i: number) =>
+      Object.fromEntries(new URL((fetchMock.mock.calls as unknown as string[][])[i][0]).searchParams);
+    expect(query(0)).toEqual({ type: 'contributions', date: 'last_7_days', per_page: '100' });
+    expect(query(1)).toEqual({ type: 'payouts', date: 'today' });
+  });
+
+  it('uses the savings month, not the month it was paid in', async () => {
+    stubFetch(200, envelope([row({})]));
+    const [t] = (await repo().listTransactions({})).data;
+    expect([t.allocations[0].month, t.year]).toEqual([1, 2026]);
+  });
+
+  it('reads a late payment as successful and late', async () => {
+    stubFetch(200, envelope([row({ status: 'late' })]));
+    const [t] = (await repo().listTransactions({})).data;
+    expect([t.status, t.late]).toEqual(['Successful', true]);
+  });
+
+  it('shows the year a bank transfer is for', async () => {
+    stubFetch(200, envelope([{ id: 'b1', status: 'paid', savings_month: { period: '2027-01', month_name: 'January' } }]));
+    expect((await repo().listBankTransfers()).data[0].targetLabel).toBe('January 2027');
+  });
+});

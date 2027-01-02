@@ -1,9 +1,7 @@
-import { useEffect, useState } from "react";
 import { Check, Clock, Download, Landmark } from "lucide-react";
 import type { Transaction } from "@/domain/entities";
 import { formatNaira } from "@/domain/rules";
 import { useAuth } from "../../../contexts/AuthContext";
-import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { Button, ButtonLink, Card, KeyValue, Pill } from "../../../design-system";
 import { paths } from "../../../routes/paths";
@@ -17,19 +15,13 @@ import {
 /** MEM-19: payout status page shown on payout day and on the year-end payout overview once withdrawn. */
 export function PayoutStatusView({
   payout,
-  onUpdated,
 }: {
   payout: Transaction;
-  onUpdated?: () => void;
 }) {
   const { session } = useAuth();
-  const { repos } = useServices();
   const toast = useToast();
   const member = session?.kind === "member" ? session.member : null;
-  const [current, setCurrent] = useState(payout);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => setCurrent(payout), [payout]);
+  const current = payout;
 
   if (!member) return null;
 
@@ -82,24 +74,6 @@ export function PayoutStatusView({
     ],
   ];
 
-  const markReceived = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const updated = await repos.member.markPayoutReceived(
-        member.id,
-        current.id,
-      );
-      setCurrent(updated);
-      toast("Payout received in your account.");
-      onUpdated?.();
-    } catch (e) {
-      toast((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const statement = () => {
     downloadFile(
       `payout-${current.reference}.html`,
@@ -149,16 +123,6 @@ export function PayoutStatusView({
         />
       </Card>
 
-      {!received && (
-        <Button
-          variant="outline"
-          full
-          disabled={busy}
-          onClick={() => void markReceived()}
-        >
-          Demo: mark as received
-        </Button>
-      )}
       <ButtonLink to={paths.member.home} full>
         Done
       </ButtonLink>
