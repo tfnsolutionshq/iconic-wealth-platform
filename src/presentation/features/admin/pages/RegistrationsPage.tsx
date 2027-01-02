@@ -151,7 +151,7 @@ export function RegistrationsPage() {
     }
   };
 
-  // ── Delete (never-verified registrations only) ────────────────────────────
+  // ── Delete (unfinished registrations only) ────────────────────────────
   const deleteRegistration = async () => {
     if (!deleteFor) return;
     setBusy(true);
@@ -337,11 +337,13 @@ export function RegistrationsPage() {
                 ))}
               </dl>
 
-              {selected.status === "pending_email_verification" && (
+              {(selected.status === "pending_email_verification" ||
+                selected.status === "pending_profile_completion") && (
                 <>
                   <Banner tone="info" icon={<TriangleAlert size={20} />}>
-                    This person started registering but hasn’t verified their
-                    email, so there is nothing to approve yet.
+                    {selected.status === "pending_email_verification"
+                      ? "This person started registering but hasn’t verified their email, so there is nothing to approve yet."
+                      : "This person verified their email but hasn’t added their next of kin and password, so there is nothing to approve yet."}
                   </Banner>
                   <Button
                     size="md"

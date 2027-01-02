@@ -178,6 +178,20 @@ describe('HttpAuthRepository.login', () => {
     });
   });
 
+  it.each([
+    ['Please complete your registration before signing in.', true],
+    ['Please verify your email address before signing in.', true],
+    ['Your registration is awaiting administrator approval.', false],
+  ])('explains why an inactive account cannot log in: %s', async (message, unfinishedRegistration) => {
+    stubFetch(403, {
+      success: false, message, data: null, errors: { code: ['account_not_active'] }, meta: null,
+    });
+    const { repo } = repoWithToken();
+    await expect(repo.login('ada@example.com', 'Password123')).rejects.toMatchObject({
+      name: 'AccountNotActiveError', message, unfinishedRegistration,
+    });
+  });
+
   it('rejects a suspended member instead of opening a session', async () => {
     stubFetch(200, {
       success: true,

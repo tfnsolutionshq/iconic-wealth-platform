@@ -71,6 +71,8 @@ export function ResetPasswordPage() {
       setDone(true);
       // End any existing session, which may belong to a different account.
       if (session) await logout();
+      // A reset cancels any registration pass, so saved progress would no longer work.
+      repos.registration.discardProgress();
       toast(msg || "Password reset successful. You can now log in.");
       navigate(paths.login, { replace: true });
     } catch (e) {
@@ -220,6 +222,20 @@ export function ResetPasswordPage() {
               >
                 <TriangleAlert size={16} className="mt-0.5 shrink-0" />
                 {error}
+              </p>
+            )}
+
+            {/* The API refuses resets for accounts that aren't active, and most of those are unfinished sign-ups. */}
+            {error && /not active/i.test(error) && (
+              <p className="text-sm font-semibold text-mute">
+                Didn’t finish registering?{" "}
+                <Link
+                  to={paths.register}
+                  state={{ resume: true, email }}
+                  className="font-bold text-brand"
+                >
+                  Continue your registration
+                </Link>
               </p>
             )}
 

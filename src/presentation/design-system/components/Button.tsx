@@ -23,9 +23,9 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(({ variant = 'p
 Button.displayName = 'Button';
 
 /** Button-styled router link. Use `external` for WhatsApp and other off-site links. */
-export function ButtonLink({ to, external, variant = 'primary', size = 'lg', full, icon, className, children }: Common & { to: string; external?: boolean }) {
+export function ButtonLink({ to, external, state, variant = 'primary', size = 'lg', full, icon, className, children }: Common & { to: string; external?: boolean; state?: unknown }) {
   const cls = cn(base, variants[variant], sizes[size], full && 'w-full', className);
   return external
     ? <a href={to} target="_blank" rel="noopener noreferrer" className={cls}>{icon}{children}</a>
-    : <Link to={to} className={cls}>{icon}{children}</Link>;
+    : <Link to={to} state={state} className={cls}>{icon}{children}</Link>;
 }

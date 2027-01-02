@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpClient } from '@/data/api/httpClient';
 import { UnauthorizedError, ValidationError } from '@/domain/errors';
 import type { RegistrationDetails } from '@/domain/rules';
@@ -126,6 +126,19 @@ describe('HttpRegistrationRepository', () => {
     expect(resent).toMatchObject({ emailSent: true, verification: { resendAvailableInSeconds: 45 } });
   });
 
+  it('says no code was sent when the API has no unfinished registration for the email', async () => {
+    stubFetch(200, {
+      success: true,
+      message: 'If the email is registered and awaiting verification, a new code has been sent.',
+      data: null,
+      errors: null,
+      meta: null,
+    });
+
+    const repo = new HttpRegistrationRepository(new HttpClient('https://api.example.com/api/v1', () => null), () => {});
+    await expect(repo.resendEmailCode('ada@example.com')).resolves.toMatchObject({ emailSent: false });
+  });
+
   it('explains the wait when a new code is requested too soon', async () => {
     stubFetch(422, {
       success: false,
@@ -156,6 +169,69 @@ describe('HttpRegistrationRepository', () => {
 
     await expect(repo.verifyEmailCode('ada@example.com', '123456')).resolves.toBe(true);
     expect(token).toBe('verification-token');
+  });
+
+  describe('resuming after leaving', () => {
+    const verified = (expiresAt: string) => ({
+      success: true,
+      message: 'Email verified successfully.',
+      data: { token: 'registration-token', expires_at: expiresAt },
+      errors: null,
+      meta: null,
+    });
+    const newRepo = (onToken: (t: string | null) => void = () => {}) =>
+      new HttpRegistrationRepository(new HttpClient('https://api.example.com/api/v1', () => null), onToken);
+
+    beforeEach(() => {
+      const store = new Map<string, string>();
+      vi.stubGlobal('localStorage', {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+      });
+    });
+
+    it('restores the verified email and token on the next visit', async () => {
+      stubFetch(200, verified(new Date(Date.now() + 60_000).toISOString()));
+      await newRepo().verifyEmailCode('ada@example.com', '123456');
+
+      let token: string | null = null;
+      expect(newRepo((t) => { token = t; }).resumeProgress()).toBe('ada@example.com');
+      expect(token).toBe('registration-token');
+    });
+
+    it('does not resume once the verification has expired', async () => {
+      stubFetch(200, verified(new Date(Date.now() - 1_000).toISOString()));
+      await newRepo().verifyEmailCode('ada@example.com', '123456');
+
+      expect(newRepo().resumeProgress()).toBeNull();
+    });
+
+    it.each([
+      [401, false],
+      [403, true],
+      [500, true],
+    ])('checks saved progress with the API: %i', async (status, valid) => {
+      stubFetch(200, verified(new Date(Date.now() + 60_000).toISOString()));
+      await newRepo().verifyEmailCode('ada@example.com', '123456');
+      stubFetch(status, { success: false, message: 'x', data: null, errors: null, meta: null });
+
+      await expect(newRepo().confirmProgress()).resolves.toBe(valid);
+      expect(newRepo().resumeProgress()).toBe(valid ? 'ada@example.com' : null);
+    });
+
+    it('forgets the progress once registration is complete', async () => {
+      stubFetch(200, verified(new Date(Date.now() + 60_000).toISOString()));
+      await newRepo().verifyEmailCode('ada@example.com', '123456');
+      stubFetch(200, { success: true, message: 'Done', data: { user: { id: 'u1' } }, errors: null, meta: null });
+      await newRepo().submit({
+        ...details,
+        nextOfKin: { name: 'Ngozi Obi', relationship: 'Sibling', phone: '08031238888' },
+        password: 'Savings2027',
+      });
+
+      expect(newRepo().resumeProgress()).toBeNull();
+    });
   });
 
   it('completes the profile with the flattened next-of-kin fields', async () => {

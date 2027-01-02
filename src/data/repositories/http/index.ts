@@ -154,7 +154,7 @@ import type {
 import type { RegistrationDetails } from "@/domain/rules";
 import type { HttpClient } from "@/data/api/httpClient";
 import { ApiError, type ApiEnvelope } from "@/data/api/httpClient";
-import { UnauthorizedError, ValidationError } from "@/domain/errors";
+import { AccountNotActiveError, UnauthorizedError, ValidationError } from "@/domain/errors";
 
 /**
  * Re-throws a transport-level `ApiError` as the domain's `ValidationError` when the
@@ -201,6 +201,8 @@ function mapAdminMemberRow(raw: ApiMember | MemberListRow): MemberListRow {
     id: m.id || m.member_id,
     memberCode: m.member_id || m.id,
     name,
+    ...(m.email ? { email: m.email } : {}),
+    ...(m.phone ? { phone: m.phone } : {}),
     status: m.status === "active" ? "Active" : "Suspended",
     accountStatus: m.status,
     joinedOn: m.created_at?.slice(0, 10) ?? "",
@@ -253,6 +255,8 @@ interface ApiAdminTransaction {
   kind?: string;
   type?: string;
   transaction_type?: string;
+  type_label?: string;
+  description?: string;
   year?: number | string;
   month?: number | string;
   amount?: string | number;
@@ -313,6 +317,13 @@ function mapAdminTransaction(raw: ApiAdminTransaction): Transaction {
 
   const period = raw.savings_month?.period ?? "";
   const periodMatch = /^(\d{4})-(\d{2})$/.exec(period);
+  // The admin list names the savings month only in text: "Savings – February 2026".
+  const describedMonth = /([A-Za-z]+) (\d{4})$/.exec(raw.description ?? "");
+  const describedIndex = describedMonth
+    ? MONTHS.findIndex(
+        (m) => m.toLowerCase() === describedMonth[1].toLowerCase(),
+      )
+    : -1;
   const createdAt =
     raw.createdAt ??
     raw.created_at ??
@@ -339,7 +350,11 @@ function mapAdminTransaction(raw: ApiAdminTransaction): Transaction {
     Number(
       raw.year ??
         raw.savings_month?.year ??
-        (periodMatch ? periodMatch[1] : createdYear),
+        (periodMatch
+          ? periodMatch[1]
+          : kind === "Contribution" && describedMonth && describedIndex >= 0
+            ? describedMonth[2]
+            : createdYear),
     ) || createdYear;
 
   const toMonthIndex = (value: number): MonthIndex =>
@@ -357,12 +372,15 @@ function mapAdminTransaction(raw: ApiAdminTransaction): Transaction {
       (m) => m.toLowerCase() === raw.savings_month!.month_name!.toLowerCase(),
     );
     if (idx >= 0) monthIndex = idx as MonthIndex;
+  } else if (describedIndex >= 0) {
+    monthIndex = describedIndex as MonthIndex;
   }
 
   const statusText = (raw.status ?? "").toLowerCase();
   let status: TransactionStatus = "Pending";
   if (
-    ["successful", "success", "confirmed", "paid", "completed"].includes(
+    // "late" is a confirmed payment for a month that had already closed.
+    ["successful", "success", "confirmed", "paid", "completed", "late"].includes(
       statusText,
     )
   ) {
@@ -418,6 +436,7 @@ function mapAdminTransaction(raw: ApiAdminTransaction): Transaction {
     memberId,
     memberName: memberName || memberId || "—",
     kind,
+    ...(raw.type_label ? { typeLabel: raw.type_label } : {}),
     year,
     allocations,
     amountKobo,
@@ -426,7 +445,9 @@ function mapAdminTransaction(raw: ApiAdminTransaction): Transaction {
     ...(payoutDestination ? { payoutDestination } : {}),
     status,
     late: Boolean(
-      raw.late ?? raw.is_late ?? /late/i.test(raw.status_label ?? ""),
+      raw.late ??
+        raw.is_late ??
+        (statusText === "late" || /late/i.test(raw.status_label ?? "")),
     ),
     ...(failureReason ? { failureReason } : {}),
     createdAt,
@@ -2375,6 +2396,19 @@ export class HttpAuthRepository implements AuthRepository {
         { login: identifier, password },
       );
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.errors.code?.includes("account_not_active")
+      ) {
+        // The code is the same for every status; only the message says which one.
+        const message =
+          readString(asRecord(error.payload).message) ??
+          "Your account is not available. Please contact support.";
+        throw new AccountNotActiveError(
+          message,
+          /complete your registration|verify your email/i.test(message),
+        );
+      }
       rethrowWithFieldErrors(error);
     }
     const data = envelope.data!;
@@ -2389,6 +2423,13 @@ export class HttpAuthRepository implements AuthRepository {
 
     const token = data.token ?? data.access_token ?? "";
     this.onToken(token);
+
+    // An old unfinished registration must not replace this session later.
+    try {
+      localStorage.removeItem(REGISTRATION_PROGRESS_KEY);
+    } catch {
+      // Storage is unavailable, so nothing was saved.
+    }
 
     const mappedUser = mapApiLoginUser(apiUser);
     const session = buildLoginSession(mappedUser);
@@ -2504,6 +2545,15 @@ interface RegisterApiData {
 interface VerifyEmailApiData {
   token?: string;
   access_token?: string;
+  expires_at?: string | null;
+}
+
+/** Lets a member who closed the tab after verifying their email carry on where they stopped. */
+const REGISTRATION_PROGRESS_KEY = "iwh.registration";
+interface RegistrationProgress {
+  email: string;
+  token: string;
+  expiresAt: string;
 }
 
 export class HttpRegistrationRepository implements RegistrationRepository {
@@ -2567,7 +2617,15 @@ export class HttpRegistrationRepository implements RegistrationRepository {
         "/auth/member/register/resend-code",
         { email },
       );
-      const verification = envelope.data?.verification;
+      // The API words its reply the same either way; `data` is only filled when a code went out.
+      if (!envelope.data) {
+        return {
+          emailSent: false,
+          message:
+            "No code was sent, because there is no unfinished registration for this email.",
+        };
+      }
+      const verification = envelope.data.verification;
       return {
         emailSent: true,
         message: envelope.message,
@@ -2591,11 +2649,77 @@ export class HttpRegistrationRepository implements RegistrationRepository {
         { email, code },
       );
       const token = envelope.data?.token ?? envelope.data?.access_token;
-      if (token) this.onToken(token);
+      if (token) {
+        this.onToken(token);
+        if (envelope.data?.expires_at) {
+          this.saveProgress({
+            email,
+            token,
+            expiresAt: envelope.data.expires_at,
+          });
+        }
+      }
       return envelope.success;
     } catch (error) {
       rethrowWithFieldErrors(error);
     }
+  }
+
+  private saveProgress(progress: RegistrationProgress): void {
+    try {
+      localStorage.setItem(REGISTRATION_PROGRESS_KEY, JSON.stringify(progress));
+    } catch {
+      // Storage is unavailable: registration still works, it just can't be resumed.
+    }
+  }
+
+  private clearProgress(): void {
+    try {
+      localStorage.removeItem(REGISTRATION_PROGRESS_KEY);
+    } catch {
+      // Nothing was stored.
+    }
+  }
+
+  resumeProgress(): string | null {
+    try {
+      const raw = localStorage.getItem(REGISTRATION_PROGRESS_KEY);
+      if (!raw) return null;
+      const saved = JSON.parse(raw) as Partial<RegistrationProgress>;
+      if (
+        saved.email &&
+        saved.token &&
+        saved.expiresAt &&
+        new Date(saved.expiresAt).getTime() > Date.now()
+      ) {
+        this.onToken(saved.token);
+        return saved.email;
+      }
+    } catch {
+      // Unreadable progress is treated the same as none.
+    }
+    this.clearProgress();
+    return null;
+  }
+
+  async confirmProgress(): Promise<boolean> {
+    try {
+      await this.http.get("/auth/me");
+    } catch (error) {
+      // Finishing or re-verifying cancels the token, which the API answers with 401.
+      // A usable one gets 403, because the account isn't active yet. Anything else
+      // (offline, server error) proves nothing, so the member may carry on.
+      if (error instanceof ApiError && error.status === 401) {
+        this.discardProgress();
+        return false;
+      }
+    }
+    return true;
+  }
+
+  discardProgress(): void {
+    this.clearProgress();
+    this.onToken(null);
   }
 
   async submit(r: NewRegistration): Promise<Registration> {
@@ -2626,7 +2750,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
           data.submitted_at,
           data.created_at,
         ) ?? new Date().toISOString();
-      this.onToken?.(null);
+      this.discardProgress();
       return {
         id: readString(user.id, data.id) ?? `REG-${Date.now()}`,
         firstName:
@@ -2661,7 +2785,7 @@ export class HttpRegistrationRepository implements RegistrationRepository {
       };
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
-        this.onToken?.(null);
+        this.discardProgress();
         throw new UnauthorizedError(
           "Your email verification expired. Please verify your email again to finish registering.",
         );
@@ -3640,7 +3764,7 @@ export class HttpContributionRepository implements ContributionRepository {
         txStatus === "Failed"
           ? c?.status_label ||
             (payload as { message?: string })?.message ||
-            "Declined by your bank: insufficient funds."
+            "The payment was not successful."
           : undefined;
 
       const tx: Transaction = {
@@ -3868,7 +3992,11 @@ function mapBankTransferRecord(raw: unknown): BankTransferRecord {
     transfer.period_label,
     transfer.target_label,
   );
-  const smYear = readString(smObj.year, transfer.year);
+  const smYear = readString(
+    smObj.year,
+    transfer.year,
+    readString(smObj.period, transfer.period)?.match(/^\d{4}/)?.[0],
+  );
   const targetLabel =
     monthName && smYear && !monthName.includes(smYear)
       ? `${monthName} ${smYear}`
@@ -4686,6 +4814,7 @@ export class HttpAdminRepository implements AdminRepository {
       ...(q.baseline ? { baseline: q.baseline } : {}),
       ...(q.referred !== undefined ? { referred: String(q.referred) } : {}),
     });
+    if (q.per_page) p.set("per_page", String(q.per_page));
     if (q.page && q.page > 1) p.set("page", String(q.page));
     const payload = await this.http.get<
       ApiEnvelope<(ApiMember | MemberListRow)[]> | (ApiMember | MemberListRow)[]
@@ -4988,12 +5117,16 @@ export class HttpAdminRepository implements AdminRepository {
       p.set("status", query.status.toLowerCase());
     }
     if (query?.kind && query.kind !== "All") {
-      p.set("type", query.kind.toLowerCase());
+      p.set("type", query.kind === "Payout" ? "payouts" : "contributions");
     }
     if (query?.range && query.range !== "all") {
-      p.set("range", query.range);
+      p.set(
+        "date",
+        query.range === "today" ? "today" : `last_${query.range}_days`,
+      );
     }
     if (query?.search?.trim()) p.set("search", query.search.trim());
+    if (query?.per_page) p.set("per_page", String(query.per_page));
     if (query?.page && query.page > 1) p.set("page", String(query.page));
 
     const qs = p.toString();

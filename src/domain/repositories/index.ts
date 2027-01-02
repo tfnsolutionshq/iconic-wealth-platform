@@ -139,6 +139,18 @@ export interface RegistrationRepository {
   /** Sends a fresh verification code to an existing pending registration. */
   resendEmailCode(email: string): Promise<RegistrationStarted>;
   verifyEmailCode(email: string, code: string): Promise<boolean>;
+  /**
+   * Picks up a verified registration this browser left unfinished, while its
+   * verification is still valid. Returns the verified email, or null.
+   */
+  resumeProgress(): string | null;
+  /**
+   * Asks the API whether the resumed registration can still be finished. False when it
+   * was completed, restarted or deleted somewhere else; the saved progress is then dropped.
+   */
+  confirmProgress(): Promise<boolean>;
+  /** Forgets the unfinished registration, e.g. to register someone else. */
+  discardProgress(): void;
   /** Completes the profile (next of kin + password) after email verification. */
   submit(registration: NewRegistration): Promise<Registration>;
 }
@@ -533,6 +545,7 @@ export interface MemberQuery {
   tab: "All" | "Active" | "Suspended" | "NotPaid" | "Forfeited";
   search: string;
   page?: number;
+  per_page?: number;
   /** Sent to GET /admin/members as `status`. */
   status?: ApiMemberStatus;
   eligibility?: "Eligible" | "Forfeited";
@@ -575,6 +588,7 @@ export interface TransactionListPage {
 
 export interface TransactionQuery {
   page?: number;
+  per_page?: number;
   status?: "All" | "Successful" | "Pending" | "Failed" | "Late";
   kind?: "All" | "Contribution" | "Payout";
   range?: "all" | "today" | "7" | "30";
@@ -1003,7 +1017,7 @@ export interface AdminRepository {
   approveMember(id: string): Promise<ApiMember>;
   /** POST /admin/members/:id/reject */
   rejectMember(id: string, reason: string): Promise<ApiMember>;
-  /** DELETE /admin/members/:id/unverified: permanently removes a registration whose email was never verified. */
+  /** DELETE /admin/members/:id/unverified: permanently removes a registration that was never finished. */
   deleteUnverifiedMember(id: string): Promise<void>;
   /** POST /admin/members/:id/suspend with `{ reason }` */
   suspendMember(id: string, reason: string): Promise<ApiMember | null>;

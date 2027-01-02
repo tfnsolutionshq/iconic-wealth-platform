@@ -261,6 +261,8 @@ export interface Transaction {
   memberId: MemberId;
   memberName: string;
   kind: TransactionKind;
+  /** The API's own name for the entry, e.g. "Withdrawal" or "Savings contribution". */
+  typeLabel?: string;
   year: number;
   allocations: Allocation[]; // which month(s) the amount was applied to (oldest open month first)
   amountKobo: Kobo; // amount saved (or paid out)
@@ -345,6 +347,8 @@ export interface MemberListRow {
   /** Short member code (e.g. `7NL7DY`) when `id` is the backend UUID. */
   memberCode?: string;
   name: string;
+  email?: string;
+  phone?: string;
   status: MemberStatus;
   accountStatus?: MemberAccountStatus;
   targetKobo?: Kobo;
