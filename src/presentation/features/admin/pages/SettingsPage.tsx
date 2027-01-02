@@ -875,8 +875,9 @@ function PlatformTab({
     saveFn: (() => Promise<boolean>) | null,
   ) => void;
 }) {
-  const { repos } = useServices();
-  const [year, setYear] = useState("2027");
+  const { repos, clock } = useServices();
+  const currentYear = clock.now().getFullYear();
+  const [year, setYear] = useState(String(currentYear));
   const [minimum, setMinimum] = useState("10000");
   const [cutoff, setCutoff] = useState("8");
   const [lockDay, setLockDay] = useState("5");
@@ -884,7 +885,7 @@ function PlatformTab({
   const [interestLastMonth, setInterestLastMonth] = useState("");
   const [interestDaysPerMonth, setInterestDaysPerMonth] = useState("");
   const [interestDaysPerYear, setInterestDaysPerYear] = useState("");
-  const [payout, setPayout] = useState("2027-12-14");
+  const [payout, setPayout] = useState("");
   const [charge, setCharge] = useState("");
   const [baseline, setBaseline] = useState<{
     year: number;
@@ -921,7 +922,10 @@ function PlatformTab({
       .then((s) => {
         if (!live) return;
         const y = Number(year);
-        const minStr = String(Math.round((s.minimumByYear[y] ?? 0) / 100));
+        // Left blank when the year has not been set up yet.
+        const minStr = s.minimumByYear[y]
+          ? String(Math.round(s.minimumByYear[y] / 100))
+          : "";
         const cutoffStr = String(s.cutoffMonth);
         const lockDayStr = String(s.lockDayByYear?.[y] ?? 5);
         const rules = s.interestRulesByYear?.[y];
@@ -1189,7 +1193,7 @@ function PlatformTab({
               className="ml-auto w-auto min-w-28"
               value={year}
               onChange={(e) => setYear(e.target.value)}
-              options={["2026", "2027"]}
+              options={[currentYear - 1, currentYear, currentYear + 1].map(String)}
             />
           </div>
           <div className="grid gap-5 sm:grid-cols-2">

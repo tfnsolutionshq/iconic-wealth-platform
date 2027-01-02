@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ChevronLeft,
@@ -12,9 +12,9 @@ import {
   ShieldCheck,
   Upload,
 } from "lucide-react";
-import type { MemberListRow } from "@/domain/entities";
+import type { AdminSavingsMember, MemberListRow } from "@/domain/entities";
 import { ValidationError } from "@/domain/errors";
-import { formatReferrer } from "@/domain/rules";
+import { formatReferrer, recentYears } from "@/domain/rules";
 import type {
   AdminPayoutAccountChangeRequest,
   ApiMemberStatus,
@@ -39,20 +39,34 @@ import {
   cn,
 } from "../../../design-system";
 import {
-  ageOn,
   formatNaira,
   HEARD_OPTIONS,
-  isEmail,
-  isPhone,
-  isStrongPassword,
-  MIN_AGE,
   MONTHS,
   MONTHS_SHORT,
-  NG_STATES,
   NG_STATE_OPTIONS,
-  REFERRAL_OPTION,
 } from "@/domain/rules";
+import { useAuth } from "../../../contexts/AuthContext";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
+import { downloadCsv } from "../../../utils/csv";
+import {
+  EMPTY_ADD_MEMBER_FORM,
+  GENDER_OPTIONS,
+  mapAddMemberErrors,
+  RELATIONSHIP_OPTIONS,
+  toNewMember,
+  validateAddMember,
+  type AddMemberErrors,
+  type AddMemberForm,
+} from "../addMember";
+import { ImportMembersModal } from "../components/ImportMembersModal";
+import { fetchAllPages } from "../../../utils/pages";
+import {
+  hasLocalFilters,
+  isMonthClosed,
+  matchesLocalFilters,
+  needsSavings,
+  savingsStatusMeta,
+} from "../memberYear";
 import { paths } from "../../../routes/paths";
 import {
   isMemberStatus,
@@ -61,7 +75,9 @@ import {
   memberStatusTone,
 } from "../memberStatus";
 
-type MemberPill = "All" | ApiMemberStatus | "NotPaid" | "Forfeited";
+type MemberPill = "All" | ApiMemberStatus | "NotPaid";
+type YearSavings = { focusMonth: number; byId: Map<string, AdminSavingsMember> };
+const PAGE_SIZE = 20;
 
 /** Statuses shown as primary pills. */
 const PILL_STATUSES: ApiMemberStatus[] = ["active", "rejected", "suspended"];
@@ -76,155 +92,6 @@ const BASELINE_OPTIONS: {
   { value: "10000-50000", label: "₦10,000 - ₦50,000" },
   { value: "above-50000", label: "Above ₦50,000" },
 ];
-
-const MONTH_TONE = {
-  Paid: "ok",
-  Locked: "ok",
-  Open: "pending",
-  Due: "pending",
-  Late: "pending",
-  Missed: "fail",
-  NotDue: "mute",
-  BeforeJoining: "mute",
-} as const;
-
-type AddMemberForm = {
-  firstName: string;
-  lastName: string;
-  dateOfBirth: string;
-  gender: NewAdminMemberInput["gender"];
-  email: string;
-  phone: string;
-  stateOfResidence: string;
-  residentialAddress: string;
-  howHeardAboutUs: string;
-  referredBy: string;
-  nextOfKinName: string;
-  nextOfKinRelationship: string;
-  nextOfKinPhone: string;
-  password: string;
-  passwordConfirmation: string;
-};
-type AddMemberFormField = keyof AddMemberForm;
-type AddMemberErrors = Partial<Record<AddMemberFormField, string>>;
-
-const EMPTY_ADD_MEMBER_FORM: AddMemberForm = {
-  firstName: "",
-  lastName: "",
-  dateOfBirth: "",
-  gender: "Female",
-  email: "",
-  phone: "",
-  stateOfResidence: "",
-  residentialAddress: "",
-  howHeardAboutUs: "",
-  referredBy: "",
-  nextOfKinName: "",
-  nextOfKinRelationship: "",
-  nextOfKinPhone: "",
-  password: "",
-  passwordConfirmation: "",
-};
-
-const GENDER_OPTIONS: NewAdminMemberInput["gender"][] = [
-  "Female",
-  "Male",
-  "Other",
-];
-const RELATIONSHIP_OPTIONS = [
-  "Spouse",
-  "Parent",
-  "Sibling",
-  "Child",
-  "Relative",
-  "Friend",
-  "Other",
-] as const;
-
-/** API field names → the names used by the Add member form. */
-const ADD_MEMBER_API_FIELDS: Record<string, AddMemberFormField> = {
-  first_name: "firstName",
-  last_name: "lastName",
-  dob: "dateOfBirth",
-  date_of_birth: "dateOfBirth",
-  gender: "gender",
-  email: "email",
-  phone: "phone",
-  state_of_residence: "stateOfResidence",
-  residential_address: "residentialAddress",
-  address: "residentialAddress",
-  how_heard_about_us: "howHeardAboutUs",
-  referred_by: "referredBy",
-  next_of_kin_name: "nextOfKinName",
-  next_of_kin_relationship: "nextOfKinRelationship",
-  relationship: "nextOfKinRelationship",
-  next_of_kin_phone: "nextOfKinPhone",
-  password: "password",
-  password_confirmation: "passwordConfirmation",
-};
-
-function validateAddMember(form: AddMemberForm): AddMemberErrors {
-  const errors: AddMemberErrors = {};
-  if (!form.firstName.trim()) errors.firstName = "Enter the first name.";
-  if (!form.lastName.trim()) errors.lastName = "Enter the last name.";
-
-  const dob = new Date(form.dateOfBirth);
-  if (!form.dateOfBirth || Number.isNaN(dob.getTime())) {
-    errors.dateOfBirth = "Enter a valid date of birth.";
-  } else if (form.dateOfBirth > new Date().toISOString().slice(0, 10)) {
-    errors.dateOfBirth = "Date of birth cannot be in the future.";
-  } else if (ageOn(form.dateOfBirth, new Date()) < MIN_AGE) {
-    errors.dateOfBirth = `Must be ${MIN_AGE} or older.`;
-  }
-
-  if (!form.gender) errors.gender = "Select a gender.";
-  if (!isEmail(form.email)) errors.email = "Enter a valid email address.";
-  if (form.phone.trim() && !isPhone(form.phone))
-    errors.phone = "Enter an 11-digit phone number.";
-  if (!(NG_STATES as readonly string[]).includes(form.stateOfResidence))
-    errors.stateOfResidence = "Select a state of residence.";
-  if (form.residentialAddress.trim().length < 5)
-    errors.residentialAddress = "Enter the residential address.";
-  if (!(HEARD_OPTIONS as readonly string[]).includes(form.howHeardAboutUs))
-    errors.howHeardAboutUs = "Select how you heard about us.";
-  if (
-    form.howHeardAboutUs === REFERRAL_OPTION &&
-    !form.referredBy.trim()
-  )
-    errors.referredBy = "Enter the referring member’s ID or phone number.";
-
-  if (!form.nextOfKinName.trim())
-    errors.nextOfKinName = "Enter the next of kin’s name.";
-  if (!form.nextOfKinRelationship)
-    errors.nextOfKinRelationship = "Select a relationship.";
-  if (!isPhone(form.nextOfKinPhone))
-    errors.nextOfKinPhone = "Enter an 11-digit phone number.";
-  if (!isStrongPassword(form.password))
-    errors.password =
-      "Use at least 8 characters with upper and lower case letters and a number.";
-  if (form.password !== form.passwordConfirmation)
-    errors.passwordConfirmation = "Passwords do not match.";
-  return errors;
-}
-
-/** Converts API validation messages into inline form errors. */
-function mapAddMemberErrors(
-  fields: Record<string, string[]>,
-): AddMemberErrors {
-  const errors: AddMemberErrors = {};
-  for (const [apiField, messages] of Object.entries(fields)) {
-    const field = ADD_MEMBER_API_FIELDS[apiField];
-    if (!field) continue;
-    const message = (Array.isArray(messages) ? messages : [messages])
-      .filter(Boolean)
-      .join(" ");
-    if (!message) continue;
-    errors[field] = errors[field]
-      ? `${errors[field]} ${message}`
-      : message;
-  }
-  return errors;
-}
 
 type MembersView = "members" | "payout-requests";
 type PayoutReqTab = "pending" | "approved" | "rejected" | "all";
@@ -274,10 +141,12 @@ export function MembersPage() {
     total: 0,
   });
   const [loading, setLoading] = useState(true);
-  const [counts, setCounts] = useState<Record<
-    MemberQuery["tab"],
-    number
-  > | null>(null);
+  /** This year's targets and savings, which GET /admin/members does not include. */
+  const [savings, setSavings] = useState<YearSavings | null>(null);
+  const savingsRequest = useRef<Promise<YearSavings | null> | null>(null);
+  const { session } = useAuth();
+  const [exporting, setExporting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const [addForm, setAddForm] = useState<AddMemberForm>(
     EMPTY_ADD_MEMBER_FORM,
@@ -402,18 +271,81 @@ export function MembersPage() {
       setReqBusy(false);
     }
   };
+  const loadSavings = useCallback(() => {
+    savingsRequest.current ??= repos.admin
+      .getSavingsDashboard({ year: new Date().getFullYear(), search: "" })
+      .then((d) => ({
+        focusMonth: d.focus_month,
+        byId: new Map(d.members.map((m) => [m.id, m])),
+      }))
+      .catch(() => {
+        savingsRequest.current = null;
+        return null;
+      });
+    return savingsRequest.current;
+  }, [repos]);
+
+  /** Every member matching the current filters, not just the page on screen. */
+  const loadAllMatching = useCallback(async () => {
+    const [all, yearSavings] = await Promise.all([
+      fetchAllPages(async (page) => {
+        const res = await repos.admin.listMembers({
+          tab: "All",
+          search: q.search,
+          status: q.status,
+          page,
+          per_page: 100,
+        });
+        return { data: res.data, lastPage: res.meta.last_page };
+      }),
+      needsSavings(q) ? loadSavings() : null,
+    ]);
+    if (needsSavings(q) && !yearSavings) {
+      throw new Error("Could not load savings for this filter. Please try again.");
+    }
+    return all.filter((m) => matchesLocalFilters(m, yearSavings?.byId.get(m.id), q));
+  }, [repos, q, loadSavings]);
+
+  const loadMembers = useCallback(async () => {
+    if (!hasLocalFilters(q)) return repos.admin.listMembers(q);
+    const shown = await loadAllMatching();
+    const page = q.page ?? 1;
+    return {
+      data: shown.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+      meta: {
+        current_page: page,
+        per_page: PAGE_SIZE,
+        last_page: Math.max(1, Math.ceil(shown.length / PAGE_SIZE)),
+        total: shown.length,
+      },
+    };
+  }, [repos, q, loadAllMatching]);
+
+  useEffect(() => {
+    let live = true;
+    void loadSavings().then((s) => {
+      if (live) setSavings(s);
+    });
+    return () => {
+      live = false;
+    };
+  }, [loadSavings]);
+
   useEffect(() => {
     let live = true;
     setLoading(true);
-    repos.admin
-      .listMembers(q)
+    loadMembers()
       .then((page) => {
         if (!live) return;
         setRows(page.data);
         setMeta(page.meta);
       })
       .catch((error) => {
-        if (live) toast((error as Error).message);
+        if (!live) return;
+        // Don't leave the previous list under a filter that failed.
+        setRows([]);
+        setMeta((m) => ({ ...m, current_page: 1, last_page: 1, total: 0 }));
+        toast((error as Error).message);
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -421,13 +353,58 @@ export function MembersPage() {
     return () => {
       live = false;
     };
-  }, [repos, q, toast]);
-  useEffect(() => {
-    repos.admin.countMembers().then(setCounts);
-  }, [repos]);
+  }, [loadMembers, toast]);
   /** Any filter change starts again from the first page. */
   const updateQuery = (patch: Partial<MemberQuery>) =>
     setQ((prev) => ({ ...prev, ...patch, page: 1 }));
+
+  const exportMembers = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const [all, year] = await Promise.all([loadAllMatching(), loadSavings()]);
+      const closed = year
+        ? isMonthClosed(new Date().getFullYear(), year.focusMonth, new Date())
+        : false;
+      downloadCsv(
+        `iwh-members-${new Date().toLocaleDateString("en-CA")}.csv`,
+        ["Member ID", "Name", "Email", "Phone", "Status", "Monthly target", "Saved this year", currentMonthName, "Referred by", "Joined"],
+        all.map((m) => {
+          const s = year?.byId.get(m.id);
+          return [
+            m.memberCode ?? m.id,
+            m.name,
+            m.email ?? "",
+            m.phone ?? "",
+            memberStatusLabel(m.accountStatus ?? m.status),
+            !s ? "" : s.monthly_target == null ? "Not set" : formatNaira(s.monthly_target),
+            s ? formatNaira(s.total_saved) : "",
+            s ? savingsStatusMeta(s.focus_month_status, closed).label : "",
+            formatReferrer(m.referredBy) ?? "",
+            m.joinedOn,
+          ];
+        }),
+      );
+      toast(
+        `Exported ${all.length} member${all.length === 1 ? "" : "s"}.${year ? "" : " Savings couldn’t be loaded, so those columns are empty."}`,
+      );
+      if (session?.kind === "admin") {
+        await repos.admin.logAudit({
+          at: new Date().toISOString(),
+          actor: session.admin.name,
+          role: session.admin.role === "SuperAdmin" ? "Super Admin" : "Administrator",
+          action: "Exported members",
+          entity: "Members",
+          change: `CSV, ${all.length} rows`,
+          category: "Access",
+        });
+      }
+    } catch (e) {
+      toast((e as Error).message || "Could not export members.");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const openAddMember = () => {
     setAddForm(EMPTY_ADD_MEMBER_FORM);
@@ -443,13 +420,9 @@ export function MembersPage() {
     setAddFormError(null);
   };
   const refreshAfterAdd = async () => {
-    const [page, nextCounts] = await Promise.all([
-      repos.admin.listMembers(q),
-      repos.admin.countMembers(),
-    ]);
+    const page = await loadMembers();
     setRows(page.data);
     setMeta(page.meta);
-    setCounts(nextCounts);
   };
   const saveMember = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -466,22 +439,7 @@ export function MembersPage() {
     setSavingMember(true);
     setAddFormError(null);
     try {
-      const created = await repos.admin.addMember({
-        firstName: addForm.firstName.trim(),
-        lastName: addForm.lastName.trim(),
-        dateOfBirth: addForm.dateOfBirth,
-        gender: addForm.gender,
-        email: addForm.email.trim(),
-        phone: addForm.phone.trim() || undefined,
-        stateOfResidence: addForm.stateOfResidence,
-        residentialAddress: addForm.residentialAddress.trim(),
-        howHeardAboutUs: addForm.howHeardAboutUs,
-        nextOfKinName: addForm.nextOfKinName.trim(),
-        nextOfKinRelationship: addForm.nextOfKinRelationship,
-        nextOfKinPhone: addForm.nextOfKinPhone.trim(),
-        password: addForm.password,
-        referredBy: addForm.referredBy.trim() || null,
-      });
+      const created = await repos.admin.addMember(toNewMember(addForm));
       setAddOpen(false);
       setAddForm(EMPTY_ADD_MEMBER_FORM);
       setAddErrors({});
@@ -510,35 +468,16 @@ export function MembersPage() {
   const firstRow =
     meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
   const lastRow = meta.total === 0 ? 0 : firstRow + rows.length - 1;
-  const currentMonthIdx = new Date().getMonth();
+  const currentMonthIdx = savings ? savings.focusMonth - 1 : Math.min(10, new Date().getMonth());
   const currentMonthName = MONTHS[currentMonthIdx] ?? "Current month";
   const currentMonthShort = MONTHS_SHORT[currentMonthIdx];
   const tabs: { value: MemberPill; label: string }[] = [
-    { value: "All", label: `All${counts ? " " + counts.All : ""}` },
-    ...PILL_STATUSES.map((status) => {
-      const count =
-        status === "active"
-          ? counts?.Active
-          : status === "suspended"
-            ? counts?.Suspended
-            : undefined;
-      return {
-        value: status,
-        label: `${PILL_STATUS_LABEL[status] ?? MEMBER_STATUS_LABEL[status]}${
-          count === undefined ? "" : " " + count
-        }`,
-      };
-    }),
-    {
-      value: "NotPaid",
-      label: `Not paid ${currentMonthShort}${
-        counts ? " " + counts.NotPaid : ""
-      }`,
-    },
-    {
-      value: "Forfeited",
-      label: `Interest forfeited${counts ? " " + counts.Forfeited : ""}`,
-    },
+    { value: "All", label: "All" },
+    ...PILL_STATUSES.map((status) => ({
+      value: status,
+      label: PILL_STATUS_LABEL[status] ?? MEMBER_STATUS_LABEL[status],
+    })),
+    { value: "NotPaid", label: `${currentMonthShort} not complete` },
   ];
   const selectedPill: MemberPill =
     q.status ??
@@ -546,7 +485,9 @@ export function MembersPage() {
       ? "active"
       : q.tab === "Suspended"
         ? "suspended"
-        : q.tab);
+        : q.tab === "NotPaid"
+          ? "NotPaid"
+          : "All");
   const selectPill = (pill: MemberPill) => {
     if (pill === "All") {
       updateQuery({ tab: "All", status: undefined });
@@ -558,7 +499,6 @@ export function MembersPage() {
   };
   const activeFilters = [
     q.baseline,
-    q.eligibility,
     q.referred !== undefined,
     q.joinedYear,
   ].filter(Boolean).length;
@@ -573,7 +513,7 @@ export function MembersPage() {
               variant="outline"
               size="md"
               icon={<Upload size={18} />}
-              onClick={() => toast("Import: build modal per ADM-06")}
+              onClick={() => setImportOpen(true)}
             >
               Import
             </Button>
@@ -581,9 +521,10 @@ export function MembersPage() {
               variant="outline"
               size="md"
               icon={<Download size={18} />}
-              onClick={() => toast("Export: CSV of the filtered list (ADM-07)")}
+              disabled={exporting}
+              onClick={() => void exportMembers()}
             >
-              Export
+              {exporting ? "Exporting…" : "Export"}
             </Button>
             <Button
               size="md"
@@ -899,7 +840,7 @@ export function MembersPage() {
                 Clear all
               </button>
             </div>
-            <div className="grid gap-3 md:grid-cols-4">
+            <div className="grid gap-3 md:grid-cols-3">
               <SelectField
                 label="Baseline"
                 options={BASELINE_OPTIONS}
@@ -909,18 +850,6 @@ export function MembersPage() {
                   updateQuery({
                     baseline: (e.target.value ||
                       undefined) as MemberQuery["baseline"],
-                  })
-                }
-              />
-              <SelectField
-                label="Interest eligibility"
-                options={["Eligible", "Forfeited"]}
-                placeholder="Any"
-                value={q.eligibility ?? ""}
-                onChange={(e) =>
-                  updateQuery({
-                    eligibility: (e.target.value ||
-                      undefined) as MemberQuery["eligibility"],
                   })
                 }
               />
@@ -944,7 +873,7 @@ export function MembersPage() {
               />
               <SelectField
                 label="Joined in"
-                options={["2023", "2024", "2025", "2026"]}
+                options={recentYears(new Date(), new Date().getFullYear() - 2022)}
                 placeholder="Any"
                 value={q.joinedYear ?? ""}
                 onChange={(e) =>
@@ -987,33 +916,31 @@ export function MembersPage() {
             {
               header: "Monthly target",
               align: "right",
-              render: (r) =>
-                r.targetKobo === undefined
-                  ? "—"
-                  : r.targetKobo
-                    ? formatNaira(r.targetKobo)
-                    : "Not set",
+              render: (r) => {
+                const s = savings?.byId.get(r.id);
+                if (!s) return "—";
+                return s.monthly_target == null ? "Not set" : formatNaira(s.monthly_target);
+              },
             },
             {
               header: "Saved",
               align: "right",
-              render: (r) =>
-                r.savedKobo === undefined ? (
-                  "—"
-                ) : (
-                  <b>{formatNaira(r.savedKobo)}</b>
-                ),
+              render: (r) => {
+                const s = savings?.byId.get(r.id);
+                return s ? <b>{formatNaira(s.total_saved)}</b> : "—";
+              },
             },
             {
               header: currentMonthName,
-              render: (r) =>
-                r.currentMonthStatus === undefined ? (
-                  <span className="text-mute">—</span>
-                ) : (
-                  <Pill tone={MONTH_TONE[r.currentMonthStatus]}>
-                    {r.currentMonthStatus}
-                  </Pill>
-                ),
+              render: (r) => {
+                const s = savings?.byId.get(r.id);
+                if (!s || !savings) return <span className="text-mute">—</span>;
+                const meta = savingsStatusMeta(
+                  s.focus_month_status,
+                  isMonthClosed(new Date().getFullYear(), savings.focusMonth, new Date()),
+                );
+                return <Pill tone={meta.tone}>{meta.label}</Pill>;
+              },
             },
             {
               header: "Interest",
@@ -1086,6 +1013,12 @@ export function MembersPage() {
           </>
         )}
       </div>
+
+      <ImportMembersModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={() => void refreshAfterAdd().catch(() => {})}
+      />
 
       <Modal
         open={!!approveReqRow}

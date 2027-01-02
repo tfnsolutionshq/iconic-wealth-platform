@@ -17,7 +17,7 @@ import type {
   TransactionPageMeta,
   TransactionQuery,
 } from "@/domain/repositories";
-import { MONTHS, formatNaira } from "@/domain/rules";
+import { MONTHS, formatNaira, recentYears } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { useAuth } from "../../../contexts/AuthContext";
@@ -36,6 +36,7 @@ import {
 } from "../../../design-system";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import { downloadCsv } from "../../../utils/csv";
+import { fetchAllPages } from "../../../utils/pages";
 
 const STATUS_TONE = { Successful: "ok", Pending: "pending", Failed: "fail", Processing: "info" } as const;
 const BT_STATUS_META: Record<
@@ -57,6 +58,7 @@ interface QueryState {
   tab: Tab;
   kind: Kind;
   range: Range;
+  year: YearFilter;
   search: string;
   page: number;
 }
@@ -67,10 +69,22 @@ const fmtDateTime = (iso: string) => {
 };
 
 const describe = (t: Transaction) => {
+  // Wallet entries such as withdrawals and top-ups are not for a savings month.
+  if (t.typeLabel && !/contribution/i.test(t.typeLabel)) return t.typeLabel;
   if (t.kind === "Payout") return `${t.year} year-end payout`;
   const ms = [...new Set(t.allocations.map((a) => a.month))].sort((a, b) => a - b);
-  return ms.length > 1 ? `${MONTHS[ms[0]]} – ${MONTHS[ms[ms.length - 1]]} contribution` : `${MONTHS[ms[0]]} contribution`;
+  return ms.length > 1
+    ? `${MONTHS[ms[0]]} – ${MONTHS[ms[ms.length - 1]]} ${t.year} contribution`
+    : `${MONTHS[ms[0]]} ${t.year} contribution`;
 };
+
+/** "all", or the calendar year a payment was made in. */
+type YearFilter = string;
+const PAGE_SIZE = 20;
+
+const inTab = (t: Transaction, tab: Tab) =>
+  tab === "All" ||
+  (tab === "Late" ? t.late : t.status === tab && !t.late);
 
 const downloadText = (filename: string, text: string) => {
   const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -86,6 +100,7 @@ const downloadText = (filename: string, text: string) => {
 /** ADM-14: all contributions and payouts with receipt preview. */
 export function AdminTransactionsPage() {
   const { repos, clock } = useServices();
+  const [exporting, setExporting] = useState(false);
   const toast = useToast();
   const { session } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -98,11 +113,18 @@ export function AdminTransactionsPage() {
       setSearchParams({}, { replace: true });
     }
   };
-  const now = useMemo(() => clock.now(), [clock]);
+  const yearOptions = useMemo(
+    () => [
+      { value: "all", label: "Any year" },
+      ...recentYears(clock.now()).map((y) => ({ value: y, label: y })),
+    ],
+    [clock],
+  );
   const [q, setQ] = useState<QueryState>({
     tab: "All",
     kind: "All",
     range: "all",
+    year: "all",
     search: "",
     page: 1,
   });
@@ -120,6 +142,7 @@ export function AdminTransactionsPage() {
   // Bank transfer contributions queue (live GET /admin/bank-transfers)
   const [btTab, setBtTab] = useState<BankTab>("awaiting_approval");
   const [btSearch, setBtSearch] = useState("");
+  const [btYear, setBtYear] = useState<YearFilter>("all");
   const [btPage, setBtPage] = useState(1);
   const [btRows, setBtRows] = useState<BankTransferRecord[]>([]);
   const [btMeta, setBtMeta] = useState({
@@ -145,14 +168,26 @@ export function AdminTransactionsPage() {
   const [rejectReason, setRejectReason] = useState("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
+  const btFilters = useMemo(
+    () => ({
+      status: btTab,
+      search: btSearch,
+      ...(btYear === "all"
+        ? {}
+        : { from: `${btYear}-01-01`, to: `${btYear}-12-31` }),
+    }),
+    [btTab, btSearch, btYear],
+  );
+  /** The tab badge counts every waiting transfer, so a filtered list must not change it. */
+  const btUnfiltered = btYear === "all" && !btSearch.trim();
+
   const loadBankTransfers = useCallback(async () => {
     if (!repos.admin.listBankTransfers) return;
     setBtLoading(true);
     setBtError(null);
     try {
       const res = await repos.admin.listBankTransfers({
-        status: btTab,
-        search: btSearch,
+        ...btFilters,
         per_page: 20,
         page: btPage,
       });
@@ -165,10 +200,10 @@ export function AdminTransactionsPage() {
       });
       if (res.meta.counts) {
         setBtCounts(res.meta.counts);
-        if (typeof res.meta.counts.awaiting_approval === "number") {
+        if (btUnfiltered && typeof res.meta.counts.awaiting_approval === "number") {
           setBtAwaitingCount(res.meta.counts.awaiting_approval);
         }
-      } else if (btTab === "awaiting_approval" && !btSearch.trim()) {
+      } else if (btTab === "awaiting_approval" && btUnfiltered) {
         setBtAwaitingCount(res.meta.total);
       }
     } catch (e) {
@@ -178,7 +213,7 @@ export function AdminTransactionsPage() {
     } finally {
       setBtLoading(false);
     }
-  }, [repos, btTab, btSearch, btPage]);
+  }, [repos, btFilters, btUnfiltered, btTab, btPage]);
 
   useEffect(() => {
     void loadBankTransfers();
@@ -204,6 +239,7 @@ export function AdminTransactionsPage() {
         `Marked ${confirmRow.memberName}’s ${formatNaira(confirmRow.amountKobo)} transfer as paid.`,
       );
       setConfirmRow(null);
+      setBtAwaitingCount((n) => Math.max(0, n - 1));
       await loadBankTransfers();
     } catch (e) {
       toast((e as Error).message || "Could not approve bank transfer.");
@@ -227,6 +263,7 @@ export function AdminTransactionsPage() {
       toast(`Rejected ${rejectRow.memberName}’s bank transfer.`);
       setRejectRow(null);
       setRejectReason("");
+      setBtAwaitingCount((n) => Math.max(0, n - 1));
       await loadBankTransfers();
     } catch (e) {
       toast((e as Error).message || "Could not reject bank transfer.");
@@ -235,18 +272,63 @@ export function AdminTransactionsPage() {
     }
   };
 
+  /** Every transaction matching the filters. The API has no year filter, so that is done here. */
+  const loadAll = useCallback(
+    async (status: Tab) => {
+      const all = await fetchAllPages(async (page) => {
+        const res = await repos.admin.listTransactions({
+          page,
+          per_page: 100,
+          status,
+          kind: q.kind,
+          range: q.range,
+          search: q.search,
+        });
+        return { data: res.data, lastPage: res.meta.last_page };
+      });
+      return q.year === "all"
+        ? all
+        : all.filter((t) => String(new Date(t.createdAt).getFullYear()) === q.year);
+    },
+    [repos, q.kind, q.range, q.search, q.year],
+  );
+
+  const loadPage = useCallback(async () => {
+    if (q.year === "all") {
+      const query: TransactionQuery = {
+        page: q.page,
+        status: q.tab,
+        kind: q.kind,
+        range: q.range,
+        search: q.search,
+      };
+      return repos.admin.listTransactions(query);
+    }
+    const year = await loadAll("All");
+    const shown = year.filter((t) => inTab(t, q.tab));
+    const tally = (tab: Tab) => year.filter((t) => inTab(t, tab)).length;
+    return {
+      data: shown.slice((q.page - 1) * PAGE_SIZE, q.page * PAGE_SIZE),
+      meta: {
+        current_page: q.page,
+        per_page: PAGE_SIZE,
+        last_page: Math.max(1, Math.ceil(shown.length / PAGE_SIZE)),
+        total: shown.length,
+        counts: {
+          all: year.length,
+          successful: tally("Successful"),
+          pending: tally("Pending"),
+          failed: tally("Failed"),
+          late: tally("Late"),
+        },
+      },
+    };
+  }, [repos, q, loadAll]);
+
   useEffect(() => {
     let live = true;
     setLoading(true);
-    const query: TransactionQuery = {
-      page: q.page,
-      status: q.tab,
-      kind: q.kind,
-      range: q.range,
-      search: q.search,
-    };
-    repos.admin
-      .listTransactions(query)
+    loadPage()
       .then((page) => {
         if (!live) return;
         setRows(page.data);
@@ -261,24 +343,11 @@ export function AdminTransactionsPage() {
     return () => {
       live = false;
     };
-  }, [repos, q, toast]);
+  }, [loadPage, toast]);
 
   /** Any filter change starts again from the first page. */
   const updateQuery = (patch: Partial<QueryState>) =>
     setQ((prev) => ({ ...prev, ...patch, page: 1 }));
-
-  const daysAgo = (iso: string) => (now.getTime() - new Date(iso).getTime()) / 86_400_000;
-  const list = useMemo(() => {
-    const term = q.search.trim().toLowerCase();
-    return rows.filter(
-      (t) =>
-        (q.tab === "All" || (q.tab === "Late" ? t.late : t.status === q.tab)) &&
-        (q.kind === "All" || t.kind === q.kind) &&
-        (q.range === "all" || (q.range === "today" ? daysAgo(t.createdAt) < 1 : daysAgo(t.createdAt) < Number(q.range))) &&
-        (!term || `${t.memberName} ${t.memberId} ${t.reference} ${t.gatewayReference ?? ""} ${Math.round(t.amountKobo / 100)}`.toLowerCase().includes(term)),
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, q.tab, q.kind, q.range, q.search, now]);
 
   const count = (t: Tab) =>
     t === "All"
@@ -292,19 +361,51 @@ export function AdminTransactionsPage() {
             : meta.counts.failed;
   const firstRow =
     meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
-  const lastRow = meta.total === 0 ? 0 : firstRow + list.length - 1;
+  const lastRow = meta.total === 0 ? 0 : firstRow + rows.length - 1;
 
   const exportCsv = async () => {
+    if (exporting) return;
+    setExporting(true);
+    let all: Transaction[];
+    try {
+      all = (await loadAll(q.tab)).filter((t) => inTab(t, q.tab));
+    } catch (e) {
+      toast((e as Error).message || "Could not export transactions.");
+      return;
+    } finally {
+      setExporting(false);
+    }
     downloadCsv("iwh-transactions.csv",
       ["Date", "Member ID", "Member", "Type", "Description", "Amount", "Charge", "Reference", "Paystack ref", "Status", "Reason"],
-      list.map((t) => [t.createdAt.slice(0, 10), t.memberId, t.memberName, t.kind, describe(t), formatNaira(t.amountKobo),
+      all.map((t) => [t.createdAt.slice(0, 10), t.memberId, t.memberName, t.typeLabel ?? t.kind, describe(t), formatNaira(t.amountKobo),
         formatNaira(t.platformChargeKobo), t.reference, t.gatewayReference ?? "—", t.status, t.failureReason ?? "—"]));
     if (session?.kind === "admin") {
       await repos.admin.logAudit({ at: clock.now().toISOString(), actor: session.admin.name,
         role: session.admin.role === "SuperAdmin" ? "Super Admin" : "Administrator",
-        action: "Exported transactions", entity: "Transactions", change: `CSV, ${list.length} rows`, category: "Access" });
+        action: "Exported transactions", entity: "Transactions", change: `CSV, ${all.length} rows`, category: "Access" });
     }
-    toast(`Exported ${list.length} transactions.`);
+    toast(`Exported ${all.length} transactions.`);
+  };
+
+  const exportBankTransfers = async () => {
+    const list = repos.admin.listBankTransfers?.bind(repos.admin);
+    if (exporting || !list) return;
+    setExporting(true);
+    try {
+      const all = await fetchAllPages(async (page) => {
+        const res = await list({ ...btFilters, per_page: 100, page });
+        return { data: res.data, lastPage: res.meta.last_page };
+      });
+      downloadCsv("iwh-bank-transfers.csv",
+        ["Submitted", "Member ID", "Member", "Narration code", "For month", "Amount", "Status"],
+        all.map((r) => [r.submittedAt.slice(0, 10), r.memberId, r.memberName, r.narrationCode,
+          r.targetLabel, formatNaira(r.amountKobo), BT_STATUS_META[r.status].label]));
+      toast(`Exported ${all.length} bank transfers.`);
+    } catch (e) {
+      toast((e as Error).message || "Could not export bank transfers.");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const receipt = (t: Transaction) =>
@@ -318,7 +419,7 @@ export function AdminTransactionsPage() {
       <AdminPageHeader
         title="Transactions"
         sub="All contributions and payouts · click a row to preview the receipt"
-        actions={<Button variant="outline" size="md" icon={<Download size={18} />} onClick={exportCsv}>Export</Button>}
+        actions={<Button variant="outline" size="md" icon={<Download size={18} />} disabled={exporting} onClick={() => void (view === "bank-transfers" ? exportBankTransfers() : exportCsv())}>{exporting ? "Exporting…" : "Export"}</Button>}
       />
       <div className="flex flex-col gap-4 px-4 py-5 sm:px-8 sm:py-6">
         <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
@@ -421,7 +522,17 @@ export function AdminTransactionsPage() {
                   },
                 ]}
               />
-              <label className="ml-auto flex h-10.5 w-full sm:w-72 items-center gap-2 rounded-xl border-[1.5px] border-line bg-white px-3 text-mute focus-within:border-brand">
+              <Select
+                className="ml-auto w-full sm:w-36"
+                aria-label="Filter by year"
+                value={btYear}
+                onChange={(e) => {
+                  setBtYear(e.target.value);
+                  setBtPage(1);
+                }}
+                options={yearOptions}
+              />
+              <label className="flex h-10.5 w-full sm:w-72 items-center gap-2 rounded-xl border-[1.5px] border-line bg-white px-3 text-mute focus-within:border-brand">
                 <Search size={18} />
                 <input
                   className="w-full bg-transparent text-sm font-semibold text-ink outline-none"
@@ -622,6 +733,7 @@ export function AdminTransactionsPage() {
               />
             </label>
             <Select aria-label="Transaction type" value={q.kind} onChange={(e) => updateQuery({ kind: e.target.value as Kind })} options={[{ value: "All", label: "All types" }, { value: "Contribution", label: "Contributions" }, { value: "Payout", label: "Payouts" }]} />
+            <Select aria-label="Filter by year" value={q.year} onChange={(e) => updateQuery({ year: e.target.value })} options={yearOptions} />
             <Select aria-label="Filter by date" value={q.range} onChange={(e) => updateQuery({ range: e.target.value as Range })} options={[{ value: "all", label: "Any date" }, { value: "today", label: "Today" }, { value: "7", label: "Last 7 days" }, { value: "30", label: "Last 30 days" }]} />
           </div>
         </div>
@@ -629,7 +741,7 @@ export function AdminTransactionsPage() {
           <LoadingScreen label="Loading transactions…" />
         ) : (
           <DataTable<Transaction>
-            rows={list}
+            rows={rows}
             rowKey={(r) => r.id}
             onRowClick={setOpen}
             columns={[

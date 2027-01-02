@@ -1698,7 +1698,6 @@ export function InterestWorkflowPage() {
                 label="Interest rate (%)"
                 inputMode="decimal"
                 placeholder="e.g. 10"
-                hint="2025 · 10%, 2024 · 9%"
                 value={rate}
                 disabled={locked}
                 onChange={(e) => setRate(e.target.value)}

@@ -7,7 +7,7 @@ import type {
   PayoutBatchPageMeta,
   PayoutBatchQuery,
 } from "@/domain/repositories";
-import { formatNaira } from "@/domain/rules";
+import { formatNaira, recentYears } from "@/domain/rules";
 import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import {
@@ -68,7 +68,7 @@ const EMPTY_META: PayoutBatchPageMeta = {
 
 /** ADM-18: year-end payout batches. Batches are created from approved interest. */
 export function PayoutsPage() {
-  const { repos } = useServices();
+  const { repos, clock } = useServices();
   const toast = useToast();
   const navigate = useNavigate();
   const [q, setQ] = useState<QueryState>({ tab: "All", year: "All", page: 1 });
@@ -125,7 +125,7 @@ export function PayoutsPage() {
   const lastRow = meta.total === 0 ? 0 : firstRow + list.length - 1;
   const years = meta.availableYears.length
     ? meta.availableYears
-    : [2026, 2025, 2024];
+    : recentYears(clock.now());
 
   return (
     <>
@@ -302,7 +302,7 @@ export function PayoutsPage() {
             <Button variant="outline" onClick={() => setInfo(false)}>
               Close
             </Button>
-            <Button onClick={() => navigate(paths.admin.interestConfig(2026))}>
+            <Button onClick={() => navigate(paths.admin.interest)}>
               Go to interest
             </Button>
           </>

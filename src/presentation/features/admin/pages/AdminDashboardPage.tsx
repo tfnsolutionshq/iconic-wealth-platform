@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
-  BellRing,
   CheckCircle2,
   CircleDollarSign,
   Clock3,
@@ -9,7 +8,7 @@ import {
 } from "lucide-react";
 import { useServices } from "../../../contexts/ServicesContext";
 import { Button, Card, Kpi, LoadingScreen, Pill, SelectField } from "../../../design-system";
-import { formatNaira } from "@/domain/rules";
+import { formatNaira, recentYears } from "@/domain/rules";
 import { AdminPageHeader } from "../../../layouts/AdminLayout";
 import type { AdminRepository } from "@/domain/repositories";
 import { useNavigate } from "react-router-dom";
@@ -80,11 +79,27 @@ export function AdminDashboardPage() {
     };
   }, [repos, year, attempt]);
 
+  // The API always reports today's month, so a closed year (or December, the payout
+  // month) shows how its last savings month ended instead.
+  const compliance = useMemo(() => {
+    if (!d) return undefined;
+    if (year === currentYear && d.currentMonthCompliance)
+      return d.currentMonthCompliance;
+    const last = d.monthlyPaid[d.monthlyPaid.length - 1];
+    return (
+      last && {
+        monthName: last.monthName,
+        dueDate: "",
+        paid: last.paid,
+        notPaid: last.due,
+        of: last.paid + last.due,
+      }
+    );
+  }, [d, year, currentYear]);
   const compliancePct = useMemo(() => {
-    if (!d?.currentMonthCompliance) return 0;
-    const total = d.currentMonthCompliance.of || 1;
-    return (d.currentMonthCompliance.paid / total) * 100;
-  }, [d]);
+    if (!compliance) return 0;
+    return (compliance.paid / (compliance.of || 1)) * 100;
+  }, [compliance]);
 
   return (
     <>
@@ -96,11 +111,7 @@ export function AdminDashboardPage() {
         actions={
           <div className="w-full sm:w-56">
             <SelectField
-              options={[
-                currentYear,
-                String(Number(currentYear) - 1),
-                String(Number(currentYear) - 2),
-              ]}
+              options={recentYears(clock.now())}
               value={year}
               onChange={(e) => setYear(e.target.value)}
             />
@@ -148,7 +159,6 @@ export function AdminDashboardPage() {
             <Kpi
               label="Pending/Abandoned payments"
               value={d.pendingPayments.toLocaleString()}
-              // note={year === "2026" ? "Awaiting Paystack" : "None"}
               tone={d.pendingPayments ? "warn" : "good"}
             />
           </div>
@@ -157,14 +167,14 @@ export function AdminDashboardPage() {
             <Card className="flex flex-col gap-4">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-base font-extrabold text-ink">
-                  {d.currentMonthCompliance?.monthName ??
+                  {compliance?.monthName ??
                     monthNames[new Date().getMonth()]}
                   {" compliance"}
                 </h2>
-                <Pill tone={year === "2026" ? "pending" : "mute"}>
-                  {d.currentMonthCompliance?.dueDate
+                <Pill tone={compliance?.dueDate ? "pending" : "mute"}>
+                  {compliance?.dueDate
                     ? `Due ${new Date(
-                        d.currentMonthCompliance.dueDate,
+                        compliance.dueDate,
                       ).toLocaleDateString("en-GB", {
                         day: "numeric",
                         month: "short",
@@ -175,10 +185,10 @@ export function AdminDashboardPage() {
 
               <div className="flex items-end gap-2.5">
                 <span className="text-[30px] font-extrabold tracking-tight text-ink">
-                  {d.currentMonthCompliance?.paid ?? 0}
+                  {compliance?.paid ?? 0}
                 </span>
                 <span className="pb-1.5 text-[13px] font-semibold text-mute">
-                  of {d.currentMonthCompliance?.of ?? 0} have paid
+                  of {compliance?.of ?? 0} have paid
                 </span>
               </div>
 
@@ -196,20 +206,10 @@ export function AdminDashboardPage() {
                   Not yet paid
                 </span>
                 <b className="text-lg font-extrabold tabular-nums text-ink">
-                  {d.currentMonthCompliance?.notPaid ?? 0}
+                  {compliance?.notPaid ?? 0}
                 </b>
               </div>
 
-              {year === "2026" && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  icon={<BellRing size={16} />}
-                >
-                  Send reminder
-                </Button>
-              )}
             </Card>
 
             <Card className="flex flex-col gap-3">
