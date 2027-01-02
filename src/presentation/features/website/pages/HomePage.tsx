@@ -161,7 +161,7 @@ export function HomePage() {
             </p>
             <div className="flex gap-3 rounded-2xl bg-gold/15 p-4 text-sm text-[#f3d9a6]">
               <TriangleAlert size={20} className="shrink-0" />
-              If a month closes with nothing saved, it may affect your interest
+              If a month closes with nothing saved, it may affect your bonus
               for that year. Your savings always stay yours.
             </div>
           </div>

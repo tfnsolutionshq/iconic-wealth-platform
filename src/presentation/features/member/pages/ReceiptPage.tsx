@@ -8,6 +8,7 @@ import { useServices } from "../../../contexts/ServicesContext";
 import { useToast } from "../../../contexts/ToastContext";
 import { Banner, Button, Card, KeyValue, LoadingScreen, Pill } from "../../../design-system";
 import { paths } from "../../../routes/paths";
+import { fetchAllPages } from "../../../utils/pages";
 import {
   TX_STATUS_TONE,
   describeTx,
@@ -23,14 +24,46 @@ export function ReceiptPage() {
   const { repos } = useServices();
   const toast = useToast();
   const member = session?.kind === "member" ? session.member : null;
+  const memberId = member?.id;
   const [tx, setTx] = useState<Transaction | null | undefined>(undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    if (member && id)
-      repos.member
-        .listTransactions(member.id)
-        .then((all) => setTx(all.find((t) => t.id === id) ?? null));
-  }, [repos, member, id]);
+    if (!memberId || !id) return;
+    let active = true;
+    setLoadError(null);
+    const find = async () => {
+      const recent = await repos.member.listTransactions(memberId);
+      const match = recent.find((t) => t.id === id);
+      if (match) return match;
+      // Payouts and older payments are only in the full activity list.
+      const all = await fetchAllPages(async (page) => {
+        const res = await repos.member.listActivity({ per_page: 50, page });
+        return { data: res.data, lastPage: res.meta.last_page };
+      });
+      return all.find((t) => t.id === id) ?? null;
+    };
+    find()
+      .then((found) => {
+        if (active) setTx(found);
+      })
+      .catch((e: Error) => {
+        if (active) setLoadError(e.message || "Please try again.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [repos, memberId, id, attempt]);
+
+  if (loadError)
+    return (
+      <Card className="mx-auto flex max-w-xl flex-col items-start gap-3">
+        <b>We couldn’t load this receipt</b>
+        <p className="text-sm font-semibold text-mute">{loadError}</p>
+        <Button onClick={() => setAttempt((a) => a + 1)}>Try again</Button>
+      </Card>
+    );
 
   if (!member || tx === undefined) return <LoadingScreen />;
   if (tx === null) {

@@ -112,7 +112,7 @@ export function PayoutPage() {
   );
 
   if (thisYearPayout) {
-    return <PayoutStatusView payout={thisYearPayout} onUpdated={reload} />;
+    return <PayoutStatusView payout={thisYearPayout} />;
   }
 
   return (

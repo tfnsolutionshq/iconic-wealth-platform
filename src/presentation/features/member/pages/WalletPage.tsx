@@ -57,6 +57,7 @@ import {
   cn,
 } from "../../../design-system";
 import { downloadCsv } from "../../../utils/csv";
+import { fetchAllPages } from "../../../utils/pages";
 import { paths } from "../../../routes/paths";
 import { fmtDateTime } from "../components/TransactionParts";
 
@@ -200,6 +201,7 @@ export function WalletPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const member = session?.kind === "member" ? session.member : null;
   const [snap, setSnap] = useState<WalletSnapshot | null>(null);
+  const [snapError, setSnapError] = useState<string | null>(null);
   const [entries, setEntries] = useState<WalletEntry[]>([]);
   const [meta, setMeta] = useState<PageMeta>(INITIAL_META);
   const [page, setPage] = useState(1);
@@ -218,6 +220,8 @@ export function WalletPage() {
   );
   const feeReqIdRef = useRef(0);
   const [statementOpen, setStatementOpen] = useState(false);
+  /** Every wallet entry, loaded when the statement opens; the page itself shows one page. */
+  const [allEntries, setAllEntries] = useState<WalletEntry[] | null>(null);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [statementType, setStatementType] = useState<StatementType>("All");
@@ -226,15 +230,10 @@ export function WalletPage() {
     if (!member) return;
     try {
       setSnap(await repos.wallet.getSnapshot(member.id));
-    } catch {
-      setSnap({
-        memberId: member.id,
-        availableKobo: 0,
-        pendingDepositKobo: 0,
-        pendingWithdrawalKobo: 0,
-        entries: [],
-        withdrawals: [],
-      });
+      setSnapError(null);
+    } catch (e) {
+      // Never show a ₦0 balance just because it couldn't be loaded.
+      setSnapError((e as Error).message || "Please try again.");
     }
   }, [repos, member]);
 
@@ -367,14 +366,45 @@ export function WalletPage() {
     };
   }, [withdrawOpen, parsedAmountKobo, repos.wallet]);
 
+  useEffect(() => {
+    const listTransactions = repos.wallet.listTransactions?.bind(repos.wallet);
+    if (!statementOpen || !listTransactions) return;
+    let active = true;
+    setAllEntries(null);
+    fetchAllPages(async (next) => {
+      const res = await listTransactions({ per_page: 50, page: next });
+      return { data: res.data, lastPage: res.meta.last_page };
+    })
+      .then((rows) => {
+        if (active) setAllEntries(rows);
+      })
+      .catch((e: Error) => {
+        if (!active) return;
+        setStatementOpen(false);
+        toast(e.message || "Could not load your statement.");
+      });
+    return () => {
+      active = false;
+    };
+  }, [statementOpen, repos, toast]);
+
   const statementEntries = useMemo(() => {
-    const source = entries.length ? entries : (snap?.entries ?? []);
-    return source.filter((e) => {
+    return (allEntries ?? []).filter((e) => {
       if (statementType !== "All" && e.kind !== statementType) return false;
       const day = e.createdAt.slice(0, 10);
       return (!dateFrom || day >= dateFrom) && (!dateTo || day <= dateTo);
     });
-  }, [entries, snap, statementType, dateFrom, dateTo]);
+  }, [allEntries, statementType, dateFrom, dateTo]);
+
+  if (member && !snap && snapError && !verifyingRef) {
+    return (
+      <Card className="mx-auto flex max-w-xl flex-col items-start gap-3">
+        <b>We couldn’t load your wallet</b>
+        <p className="text-sm font-semibold text-mute">{snapError}</p>
+        <Button onClick={() => void reloadAll()}>Try again</Button>
+      </Card>
+    );
+  }
 
   if (!member || !snap || verifyingRef) {
     return (
@@ -698,7 +728,9 @@ export function WalletPage() {
           onChange={(e) => setStatementType(e.target.value as StatementType)}
         />
         <p className="text-[13px] font-semibold text-mute">
-          {statementEntries.length
+          {allEntries === null
+            ? "Loading your transactions…"
+            : statementEntries.length
             ? `${statementEntries.length} transaction${statementEntries.length === 1 ? "" : "s"} will be exported.`
             : "No transactions match these filters."}
         </p>

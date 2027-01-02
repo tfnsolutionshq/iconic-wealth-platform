@@ -54,7 +54,7 @@ export function PayoutDayPage() {
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const payout = completed ?? latestPayout;
   if (payout) {
-    return <PayoutStatusView payout={payout} onUpdated={reload} />;
+    return <PayoutStatusView payout={payout} />;
   }
 
   const maskedPhone = member.phone.replace(

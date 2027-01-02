@@ -64,7 +64,8 @@ function hasCatchKeyword(value?: string | null): boolean {
   return Boolean(value && value.toLowerCase().includes("catch"));
 }
 
-function readRawCreatedAtMonth(): number | null {
+/** The month the member joined, or null when they joined in a different year. */
+function readRawCreatedAtMonth(year: number): number | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = window.localStorage.getItem("iwh.user");
@@ -74,7 +75,7 @@ function readRawCreatedAtMonth(): number | null {
     if (createdAt && /^\d{4}-\d{2}/.test(createdAt)) {
       const y = Number(createdAt.slice(0, 4));
       const m = Number(createdAt.slice(5, 7));
-      if (y >= 2025 && m >= 1 && m <= 12) return m;
+      if (y === year && m >= 1 && m <= 12) return m;
     }
   } catch {
     // ignore storage errors
@@ -115,6 +116,7 @@ export function deriveSavingsViewState(
       (tx) =>
         tx.kind === "Contribution" &&
         tx.status === "Successful" &&
+        tx.year === year &&
         tx.amountKobo >= minimumNet,
     )
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -170,7 +172,7 @@ export function deriveSavingsViewState(
     .map((m) => m.month);
 
   const journeyOpenMonth = parseOpenMonthFromJourney(dashboard);
-  const createdAtMonth = readRawCreatedAtMonth();
+  const createdAtMonth = readRawCreatedAtMonth(year);
   let memberJoinMonth: number | null = createdAtMonth;
   if (
     memberJoinMonth === null &&
@@ -207,7 +209,12 @@ export function deriveSavingsViewState(
       joinMonth = Math.max(2, Math.min(11, resolved));
     } else if (memberJoinMonth !== null && memberJoinMonth >= 2) {
       joinMonth = Math.min(memberJoinMonth, 11);
-    } else if (activeMonth && activeMonth.month < calMonth) {
+    } else if (
+      activeMonth &&
+      activeMonth.month < calMonth &&
+      // Last month stays open until its deadline, which is not catching up.
+      new Date(activeMonth.deadline).getTime() <= now.getTime()
+    ) {
       joinMonth = calMonth;
     }
   }

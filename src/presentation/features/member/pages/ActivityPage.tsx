@@ -15,6 +15,7 @@ import {
   LoadingSpinner,
 } from "../../../design-system";
 import { downloadCsv } from "../../../utils/csv";
+import { fetchAllPages } from "../../../utils/pages";
 import { TxRow, describeTx } from "../components/TransactionParts";
 
 type Tab = "All" | "Contributions" | "Payouts" | "Pending" | "Failed";
@@ -48,6 +49,7 @@ export function ActivityPage() {
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>("All");
   const [query, setQuery] = useState("");
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     if (!member) return;
@@ -86,11 +88,30 @@ export function ActivityPage() {
       ? 0
       : Math.min(meta.total, firstRow + Math.max(0, list.length - 1));
 
-  const statement = () => {
+  const statement = async () => {
+    if (exporting) return;
+    setExporting(true);
+    let all: Transaction[];
+    try {
+      all = await fetchAllPages(async (next) => {
+        const res = await repos.member.listActivity({
+          filter: TAB_TO_FILTER[tab],
+          search: query.trim() || undefined,
+          per_page: PER_PAGE,
+          page: next,
+        });
+        return { data: res.data, lastPage: res.meta.last_page };
+      });
+    } catch (e) {
+      toast((e as Error).message || "Could not download your statement.");
+      return;
+    } finally {
+      setExporting(false);
+    }
     downloadCsv(
       `IWH-statement-${member.id}.csv`,
       ["Date", "Description", "Reference", "Amount", "Charge", "Status"],
-      list.map((t) => [
+      all.map((t) => [
         t.createdAt.slice(0, 10),
         describeTx(t),
         t.reference,

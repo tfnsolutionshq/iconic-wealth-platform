@@ -28,6 +28,11 @@ export function PaymentResultPage() {
 
   const [verifying, setVerifying] = useState(Boolean(urlRef && !result));
   const [verifiedData, setVerifiedData] = useState<VerifiedContribution | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const checkAgain = () => {
+    setVerifying(true);
+    setAttempt((a) => a + 1);
+  };
   const [unlockedThisPayment, setUnlockedThisPayment] = useState(false);
 
   useEffect(() => {
@@ -47,7 +52,7 @@ export function PaymentResultPage() {
     return () => {
       active = false;
     };
-  }, [urlRef, result, repos]);
+  }, [urlRef, result, repos, attempt]);
 
   useEffect(() => {
     if (verifying || !member) return;
@@ -93,7 +98,7 @@ export function PaymentResultPage() {
         : t?.status === "Failed"
           ? "failed"
           : "pending")
-    : (result?.outcome ?? (urlRef ? "failed" : "success"));
+    : (result?.outcome ?? (urlRef ? "pending" : "success"));
 
   const reference =
     t?.reference ?? urlRef ?? `IWH-C-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
@@ -214,7 +219,7 @@ export function PaymentResultPage() {
       title: "Payment didn’t go through",
       body: t?.failureReason && t.failureReason.includes("No money was taken")
         ? t.failureReason
-        : `${t?.failureReason ? `${t.failureReason.replace(/\.+$/, "")}. ` : "Declined by your bank: insufficient funds. "}No money was taken and nothing was added to your savings.`,
+        : `${t?.failureReason ? `${t.failureReason.replace(/\.+$/, "")}. ` : ""}Nothing was added to your savings. If you were charged, contact support with the reference below.`,
     },
   }[o];
 
@@ -331,7 +336,16 @@ export function PaymentResultPage() {
           </>
         ) : (
           <>
-            <ButtonLink to={paths.member.home} full>
+            {o === "pending" && urlRef && (
+              <Button full onClick={checkAgain}>
+                Check again
+              </Button>
+            )}
+            <ButtonLink
+              to={paths.member.home}
+              full
+              variant={o === "pending" && urlRef ? "outline" : "primary"}
+            >
               Done
             </ButtonLink>
             {o === "success" && member && (

@@ -1,7 +1,9 @@
 /** Client-side CSV export (admin lists and reports). Mirrors the approved build's download()/csv() helpers. */
 export function downloadCsv(filename: string, headers: string[], rows: (string | number)[][]) {
   const esc = (v: string | number) => {
-    const s = String(v);
+    const raw = String(v);
+    // Members type some of these values, so stop Excel running them as formulas.
+    const s = /^[=@\t\r]|^[+-](?![\d\s().-]+$)/.test(raw) ? `'${raw}` : raw;
     return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const blob = new Blob(
